@@ -478,6 +478,68 @@ def test_forecast_method_template_sensor_rejected(tmp_path: Path) -> None:
     assert "forecast_method" in result.stdout + result.stderr
 
 
+# cardUnlock: the PIN never reaches the screen, so the schema is the only place
+# a missing or unusable PIN can be caught.
+CARD_UNLOCK_BODY = """\
+  cards:
+    - type: cardGrid
+      id: home
+      sleep_timeout: 0
+      entities:
+        - entity_id: light.lamp
+    - type: cardUnlock
+      id: vault
+      title: Vault
+      pin: '{pin}'
+      destination: secret
+    - type: cardGrid
+      id: secret
+      hidden: true
+      entities:
+        - entity_id: light.den
+"""
+
+
+def test_card_unlock_accepted(tmp_path: Path) -> None:
+    body = CARD_UNLOCK_BODY.format(pin="1234")
+    result = esphome_config(tmp_path, body, name="unlock-ok")
+    assert result.returncode == 0, f"valid cardUnlock should be accepted:\n{result.stdout}"
+
+
+def test_card_unlock_pin_is_required(tmp_path: Path) -> None:
+    # Upstream reads pin with .get(), so an omitted pin would silently become
+    # an unlockable card. Requiring it makes the omission a config error.
+    body = CARD_UNLOCK_BODY.format(pin="1234").replace("      pin: '1234'\n", "")
+    result = esphome_config(tmp_path, body, name="unlock-nopin")
+    assert result.returncode != 0, f"cardUnlock without a pin should be rejected:\n{result.stdout}"
+    out = result.stdout + result.stderr
+    assert "pin" in out, out
+
+
+@pytest.mark.parametrize("pin", ["12", "123", "1234567890123", "12a4", "abcd", "12 4", "-1234"])
+def test_card_unlock_pin_must_be_4_to_12_digits(tmp_path: Path, pin: str) -> None:
+    body = CARD_UNLOCK_BODY.format(pin=pin)
+    result = esphome_config(tmp_path, body, name=f"unlock-pin-{abs(hash(pin)) % 1000}")
+    assert result.returncode != 0, f"pin '{pin}' should be rejected:\n{result.stdout}"
+    out = result.stdout + result.stderr
+    assert "PIN must be 4 to 12 digits" in out, out
+
+
+@pytest.mark.parametrize("pin", ["1234", "0000", "123456789012"])
+def test_card_unlock_accepts_digit_pins(pin: str, tmp_path: Path) -> None:
+    body = CARD_UNLOCK_BODY.format(pin=pin)
+    result = esphome_config(tmp_path, body, name=f"unlock-good-{abs(hash(pin)) % 1000}")
+    assert result.returncode == 0, f"pin '{pin}' should be accepted:\n{result.stdout}"
+
+
+def test_card_unlock_destination_must_name_a_card(tmp_path: Path) -> None:
+    body = CARD_UNLOCK_BODY.format(pin="1234").replace("destination: secret", "destination: nowhere")
+    result = esphome_config(tmp_path, body, name="unlock-dest")
+    assert result.returncode != 0, f"dangling destination should be rejected:\n{result.stdout}"
+    out = result.stdout + result.stderr
+    assert 'no card has the id "nowhere"' in out, out
+
+
 def test_duplicate_card_ids_rejected(tmp_path: Path) -> None:
     """A duplicate explicit card id must fail at the second id, not silently
     overwrite the card_ids entry for the first."""

@@ -151,7 +151,8 @@ CARD_ALARM="cardAlarm"
 CARD_THERMO="cardThermo"
 CARD_MEDIA="cardMedia"
 CARD_POWER="cardPower"
-CARD_TYPE_OPTIONS = [CARD_ENTITIES, CARD_GRID, CARD_GRID2, CARD_QR, CARD_ALARM, CARD_THERMO, CARD_MEDIA, CARD_POWER]
+CARD_UNLOCK="cardUnlock"
+CARD_TYPE_OPTIONS = [CARD_ENTITIES, CARD_GRID, CARD_GRID2, CARD_QR, CARD_ALARM, CARD_THERMO, CARD_MEDIA, CARD_POWER, CARD_UNLOCK]
 
 CONF_CARD_QR_TEXT = "qr_text"
 CONF_CARD_ALARM_ENTITY_ID = "alarm_entity_id"
@@ -159,6 +160,8 @@ CONF_CARD_ALARM_SUPPORTED_MODES = "supported_modes"
 CONF_CARD_THERMO_ENTITY_ID = "thermo_entity_id"
 CONF_CARD_MEDIA_ENTITY_ID = "media_entity_id"
 CONF_CARD_POWER_HOME_ENTITY_ID = "home_entity_id"
+CONF_CARD_UNLOCK_PIN = "pin"
+CONF_CARD_UNLOCK_DESTINATION = "destination"
 
 def has_build_define(esphome_config: dict, name: str) -> bool:
     """True when a build flag defines ``name``.
@@ -477,6 +480,15 @@ def get_card_entities_length_limits(card_type: str, model: str = 'eu') -> list[i
         return [0,6]
     return [0,0]
 
+def valid_unlock_pin(value):
+    """A cardUnlock PIN: the panel numpad can only enter digits, and the
+    on-device compare is an exact string match, so spaces or signs would
+    silently make a PIN unreachable."""
+    value = cv.string_strict(value)
+    if not re.match(r"^[0-9]{4,12}$", value):
+        raise cv.Invalid("PIN must be 4 to 12 digits")
+    return value
+
 def validate_config(config):
     if core.CORE.using_arduino:
         raise cv.Invalid(
@@ -530,6 +542,16 @@ def validate_config(config):
                 raise cv.Invalid(f"The first card cannot be hidden if the screensaver is disabled", err_path)
             if card_config[CONF_SLEEP_TIMEOUT] != 0:
                 raise cv.Invalid(f"The first card sleep_timeout must be 0 if the screensaver is disabled", err_path)
+
+        if card_config[CONF_CARD_TYPE] == CARD_UNLOCK:
+            # A destination is a card id, not an entity: a typo would leave a
+            # PIN pad that unlocks nothing, so catch it here like navigate.<id>.
+            destination = card_config.get(CONF_CARD_UNLOCK_DESTINATION)
+            if destination is not None and card_ids.get(destination) is None:
+                raise cv.Invalid(
+                    f'cardUnlock destination invalid, no card has the id "{destination}"',
+                    [CONF_CARDS, i, CONF_CARD_UNLOCK_DESTINATION],
+                )
 
         entities = card_config.get(CONF_CARD_ENTITIES, [])
         err_path.append(CONF_CARD_ENTITIES)
@@ -609,6 +631,10 @@ CONFIG_SCHEMA = cv.All(
                     cv.Required(CONF_CARD_POWER_HOME_ENTITY_ID): valid_entity_id(['sensor']),
                     cv.Optional(CONF_CARD_ENTITIES): cv.ensure_list(SCHEMA_CARD_ENTITY),
                 }),
+                CARD_UNLOCK: SCHEMA_CARD_BASE.extend({
+                    cv.Required(CONF_CARD_UNLOCK_PIN): valid_unlock_pin,
+                    cv.Optional(CONF_CARD_UNLOCK_DESTINATION): cv.string_strict,
+                }),
             }))
         ),
     })
@@ -631,6 +657,7 @@ ThermoCard = nspanel_lovelace_ns.class_("ThermoCard")
 MediaCard = nspanel_lovelace_ns.class_("MediaCard")
 PowerCard = nspanel_lovelace_ns.class_("PowerCard")
 PowerCardItem = nspanel_lovelace_ns.class_("PowerCardItem")
+UnlockCard = nspanel_lovelace_ns.class_("UnlockCard")
 
 DeleteItem = nspanel_lovelace_ns.class_("DeleteItem")
 NavigationItem = nspanel_lovelace_ns.class_("NavigationItem")
@@ -650,6 +677,8 @@ PAGE_MAP = {
     CARD_GRID2: ["nspanel_card_", GridCard, PageType.cardGrid2, GridCardEntityItem],
     CARD_QR: ["nspanel_card_", QRCard, PageType.cardQR, EntitiesCardEntityItem],
     CARD_ALARM: ["nspanel_card_", AlarmCard, PageType.cardAlarm, AlarmButtonItem],
+    # cardUnlock has no HMI page of its own: it renders the cardAlarm numpad.
+    CARD_UNLOCK: ["nspanel_card_", UnlockCard, PageType.cardAlarm, None],
     CARD_THERMO: ["nspanel_card_", ThermoCard, PageType.cardThermo, None],
     CARD_MEDIA: ["nspanel_card_", MediaCard, PageType.cardMedia, GridCardEntityItem],
     CARD_POWER: ["nspanel_card_", PowerCard, PageType.cardPower, PowerCardItem],
@@ -1091,8 +1120,14 @@ def emit_cards(nspanel, config, ctx, screensaver_uuid) -> None:
             # cg.add(cg.variable(card_variable, make_shared.template(page_info[1]).__call__(cg.global_ns.class_(page_info[0] + str(i + 1)))))
 
         # Special case for pages which use a different underlying type
-        if card_config[CONF_CARD_TYPE] == CARD_GRID2:
+        if card_config[CONF_CARD_TYPE] in (CARD_GRID2, CARD_UNLOCK):
             cg.add(card_class.set_render_type(page_info[2]))
+
+        if card_config[CONF_CARD_TYPE] == CARD_UNLOCK:
+            cg.add(card_class.set_pin(card_config[CONF_CARD_UNLOCK_PIN]))
+            if CONF_CARD_UNLOCK_DESTINATION in card_config:
+                cg.add(card_class.set_destination(
+                    card_config[CONF_CARD_UNLOCK_DESTINATION]))
 
         if card_config[CONF_CARD_HIDDEN] == True:
             cg.add(card_class.set_hidden(True))
