@@ -260,6 +260,37 @@ def test_codegen_weather_icon_color(tmp_path: Path) -> None:
         assert_no_none_tokens(src)
 
 
+def test_card_chart_codegen(tmp_path: Path) -> None:
+    """cardChart builds a ChartCard whose tile entities are added directly
+    (no tile items) and whose colour/axis overrides are emitted when set."""
+    body = """\
+  cards:
+    - type: cardGrid
+      id: home
+      sleep_timeout: 0
+      entities:
+        - entity_id: light.lamp
+    - type: cardChart
+      id: power
+      title: Power
+      entities:
+        - sensor.power_today
+        - sensor.power_yesterday
+      color: '#FFAA00'
+      y_axis_description: 'kWh'
+      y_axis_ticks: '0:50:100'
+"""
+    src = generate_synthetic(tmp_path, body, "chart-codegen")
+    assert 'create_page<nspanel_lovelace::ChartCard>("power", "Power", 10)' in src, src[:2000]
+    assert "add_tile_entity(" in src
+    assert "add_item(" not in src[src.index("ChartCard"):]
+    # rgb565 of #FFAA00
+    assert "set_color(64832u)" in src
+    assert 'set_y_axis_description("kWh")' in src
+    assert 'set_y_axis_ticks("0:50:100")' in src
+    assert_no_none_tokens(src)
+
+
 def test_card_unlock_codegen(tmp_path: Path) -> None:
     """cardUnlock builds an UnlockCard that keeps its own page type but renders
     on the cardAlarm numpad page, and carries the pin/destination it was given."""

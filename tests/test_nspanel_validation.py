@@ -540,6 +540,56 @@ def test_card_unlock_destination_must_name_a_card(tmp_path: Path) -> None:
     assert 'no card has the id "nowhere"' in out, out
 
 
+# cardChart: entities are plain sensor ids (the values are rendered verbatim),
+# 1..24 of them, and colour/axis options are optional overrides of the
+# upstream defaults.
+CARD_CHART_BODY = """\
+  cards:
+    - type: cardGrid
+      id: home
+      sleep_timeout: 0
+      entities:
+        - entity_id: light.lamp
+    - type: cardChart
+      id: power
+      title: Power
+      entities:
+        - sensor.power_today
+{extra}"""
+
+
+def test_card_chart_accepted(tmp_path: Path) -> None:
+    result = esphome_config(tmp_path, CARD_CHART_BODY.format(extra=""),
+                            name="chart-ok")
+    assert result.returncode == 0, f"valid cardChart should be accepted:\n{result.stdout}"
+
+
+def test_card_chart_options_accepted(tmp_path: Path) -> None:
+    extra = ("      color: '#FFAA00'\n"
+             "      y_axis_description: 'kWh'\n"
+             "      y_axis_ticks: '0:50:100'\n")
+    result = esphome_config(tmp_path, CARD_CHART_BODY.format(extra=extra),
+                            name="chart-opts")
+    assert result.returncode == 0, f"cardChart options should be accepted:\n{result.stdout}"
+
+
+def test_card_chart_rejects_non_sensor(tmp_path: Path) -> None:
+    body = CARD_CHART_BODY.format(extra="").replace(
+        "sensor.power_today", "light.lamp")
+    result = esphome_config(tmp_path, body, name="chart-light")
+    assert result.returncode != 0, f"a light entity should be rejected:\n{result.stdout}"
+
+
+def test_card_chart_rejects_too_many_entities(tmp_path: Path) -> None:
+    entities = "".join(f"        - sensor.s{i}\n" for i in range(25))
+    body = CARD_CHART_BODY.format(extra="").replace(
+        "        - sensor.power_today\n", entities)
+    result = esphome_config(tmp_path, body, name="chart-many")
+    assert result.returncode != 0, f"25 entities should be rejected:\n{result.stdout}"
+    out = result.stdout + result.stderr
+    assert "at most 24" in out, out
+
+
 def test_duplicate_card_ids_rejected(tmp_path: Path) -> None:
     """A duplicate explicit card id must fail at the second id, not silently
     overwrite the card_ids entry for the first."""

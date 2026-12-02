@@ -152,7 +152,8 @@ CARD_THERMO="cardThermo"
 CARD_MEDIA="cardMedia"
 CARD_POWER="cardPower"
 CARD_UNLOCK="cardUnlock"
-CARD_TYPE_OPTIONS = [CARD_ENTITIES, CARD_GRID, CARD_GRID2, CARD_QR, CARD_ALARM, CARD_THERMO, CARD_MEDIA, CARD_POWER, CARD_UNLOCK]
+CARD_CHART="cardChart"
+CARD_TYPE_OPTIONS = [CARD_ENTITIES, CARD_GRID, CARD_GRID2, CARD_QR, CARD_ALARM, CARD_THERMO, CARD_MEDIA, CARD_POWER, CARD_UNLOCK, CARD_CHART]
 
 CONF_CARD_QR_TEXT = "qr_text"
 CONF_CARD_ALARM_ENTITY_ID = "alarm_entity_id"
@@ -162,6 +163,9 @@ CONF_CARD_MEDIA_ENTITY_ID = "media_entity_id"
 CONF_CARD_POWER_HOME_ENTITY_ID = "home_entity_id"
 CONF_CARD_UNLOCK_PIN = "pin"
 CONF_CARD_UNLOCK_DESTINATION = "destination"
+CONF_CARD_CHART_COLOR = "color"
+CONF_CARD_CHART_Y_AXIS_DESCRIPTION = "y_axis_description"
+CONF_CARD_CHART_Y_AXIS_TICKS = "y_axis_ticks"
 
 def has_build_define(esphome_config: dict, name: str) -> bool:
     """True when a build flag defines ``name``.
@@ -478,6 +482,9 @@ def get_card_entities_length_limits(card_type: str, model: str = 'eu') -> list[i
         return [0,8]
     if (card_type == CARD_POWER):
         return [0,6]
+    if (card_type == CARD_CHART):
+        # The HMI chart page has 24 bars; extra points are dropped on the wire.
+        return [1,24]
     return [0,0]
 
 def valid_unlock_pin(value):
@@ -567,6 +574,10 @@ def validate_config(config):
             raise cv.Invalid(f"There must be at most {length_limits[1]} entities for '{card_config[CONF_CARD_TYPE]}' cards", err_path)
 
         for j, entity_config in enumerate(entities):
+            if not isinstance(entity_config, dict):
+                # cardChart entities are plain entity id strings, already
+                # domain-checked by the schema; nothing left to validate.
+                continue
             entity_id = entity_config.get(CONF_ENTITY_ID)
             domain, _, card_id = entity_id.partition('.')
             if domain == 'navigate':
@@ -635,6 +646,15 @@ CONFIG_SCHEMA = cv.All(
                     cv.Required(CONF_CARD_UNLOCK_PIN): valid_unlock_pin,
                     cv.Optional(CONF_CARD_UNLOCK_DESTINATION): cv.string_strict,
                 }),
+                CARD_CHART: SCHEMA_CARD_BASE.extend({
+                    # Plain sensor ids, not SCHEMA_CARD_ENTITY dicts: the
+                    # chart shows values only, no names or icons.
+                    cv.Required(CONF_CARD_ENTITIES): cv.ensure_list(
+                        valid_entity_id(['sensor'])),
+                    cv.Optional(CONF_CARD_CHART_COLOR): valid_color,
+                    cv.Optional(CONF_CARD_CHART_Y_AXIS_DESCRIPTION): cv.string_strict,
+                    cv.Optional(CONF_CARD_CHART_Y_AXIS_TICKS): cv.string_strict,
+                }),
             }))
         ),
     })
@@ -658,6 +678,7 @@ MediaCard = nspanel_lovelace_ns.class_("MediaCard")
 PowerCard = nspanel_lovelace_ns.class_("PowerCard")
 PowerCardItem = nspanel_lovelace_ns.class_("PowerCardItem")
 UnlockCard = nspanel_lovelace_ns.class_("UnlockCard")
+ChartCard = nspanel_lovelace_ns.class_("ChartCard")
 
 DeleteItem = nspanel_lovelace_ns.class_("DeleteItem")
 NavigationItem = nspanel_lovelace_ns.class_("NavigationItem")
@@ -682,6 +703,8 @@ PAGE_MAP = {
     CARD_THERMO: ["nspanel_card_", ThermoCard, PageType.cardThermo, None],
     CARD_MEDIA: ["nspanel_card_", MediaCard, PageType.cardMedia, GridCardEntityItem],
     CARD_POWER: ["nspanel_card_", PowerCard, PageType.cardPower, PowerCardItem],
+    # cardChart renders tile values inline, not as page items.
+    CARD_CHART: ["nspanel_card_", ChartCard, PageType.cardChart, None],
 }
 
 def collect_entity_ids(config: dict) -> dict[str, str]:
@@ -702,7 +725,9 @@ def collect_entity_ids(config: dict) -> dict[str, str]:
 
     for card_config in config.get(CONF_CARDS, []):
         for entity_config in card_config.get(CONF_CARD_ENTITIES, []):
-            entity_id = entity_config.get(CONF_ENTITY_ID)
+            # cardChart entities are plain entity id strings, not dicts.
+            entity_id = (entity_config if isinstance(entity_config, str)
+                         else entity_config.get(CONF_ENTITY_ID))
             if entity_id != 'delete':
                 add(entity_id)
         if CONF_CARD_ALARM_ENTITY_ID in card_config:
@@ -1167,13 +1192,27 @@ def emit_cards(nspanel, config, ctx, screensaver_uuid) -> None:
         elif card_config[CONF_CARD_TYPE] == CARD_ALARM:
             for mode in card_config[CONF_CARD_ALARM_SUPPORTED_MODES]:
                 cg.add(card_class.add_arm_button(ALARM_ARM_ACTION.class_(mode)))
+        elif card_config[CONF_CARD_TYPE] == CARD_CHART:
+            # Tile entities are read inline by render(), not as page items.
+            for entity_id in card_config.get(CONF_CARD_ENTITIES, []):
+                cg.add(card_class.add_tile_entity(ctx.entity(entity_id)))
+            if CONF_CARD_CHART_COLOR in card_config:
+                cg.add(card_class.set_color(
+                    cg.RawExpression(f'{card_config[CONF_CARD_CHART_COLOR]}u')))
+            if CONF_CARD_CHART_Y_AXIS_DESCRIPTION in card_config:
+                cg.add(card_class.set_y_axis_description(
+                    card_config[CONF_CARD_CHART_Y_AXIS_DESCRIPTION]))
+            if CONF_CARD_CHART_Y_AXIS_TICKS in card_config:
+                cg.add(card_class.set_y_axis_ticks(
+                    card_config[CONF_CARD_CHART_Y_AXIS_TICKS]))
 
-        gen_card_entities(
-            card_config.get(CONF_CARD_ENTITIES, []), 
-            page_info[2], 
-            card_class, 
-            page_info[3],
-            ctx)
+        if card_config[CONF_CARD_TYPE] != CARD_CHART:
+            gen_card_entities(
+                card_config.get(CONF_CARD_ENTITIES, []), 
+                page_info[2], 
+                card_class, 
+                page_info[3],
+                ctx)
 
         cg.add(cg.RawStatement("}"))
 
