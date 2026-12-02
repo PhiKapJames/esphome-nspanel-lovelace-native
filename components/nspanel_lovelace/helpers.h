@@ -58,6 +58,41 @@ inline void replace_all(
   s.swap(buf);
 }
 
+// newlib rejects an active "%-d". Expand only that spelling to the bare day.
+inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
+  if (format.find("%-d") == std::string::npos)
+    return;
+
+  std::string out;
+  out.reserve(format.size());
+  std::size_t i = 0;
+  while (i < format.size()) {
+    if (format[i] != '%') {
+      out += format[i++];
+      continue;
+    }
+    if (format.compare(i, 3, "%-d") == 0) {
+      out += std::to_string(day_of_month);
+      i += 3;
+      continue;
+    }
+    // Skip flags, width, and E/O so a percent conversion (e.g. %E%) stays intact.
+    // Accept extra flags only for skipping, not for rewriting a conversion.
+    std::size_t j = i + 1;
+    while (j < format.size() && (format[j] == '-' || format[j] == '_' || format[j] == '0' ||
+                                 format[j] == '^' || format[j] == '#' || format[j] == '+'))
+      j++;
+    while (j < format.size() && format[j] >= '0' && format[j] <= '9')
+      j++;
+    if (j < format.size() && (format[j] == 'E' || format[j] == 'O'))
+      j++;
+    const std::size_t end = (j < format.size()) ? j + 1 : j;
+    out.append(format, i, end - i);
+    i = end;
+  }
+  format.swap(out);
+}
+
 template<typename StringT>
 inline void replace_all(StringT &s, const char oldChar, const char newChar) {
   for (size_t pos = 0; (pos = s.find(oldChar, pos)) != StringT::npos; ++pos) {

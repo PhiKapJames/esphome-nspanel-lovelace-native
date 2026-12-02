@@ -1555,6 +1555,8 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     // todo: fetch from config before using default value
     if (datefmt.empty())
       datefmt = this->date_format_;
+    // newlib rejects "%-d", causing ESPHome to display "ERROR" instead of the date.
+    expand_unpadded_day(datefmt, now.day_of_month);
     auto timestr = now.strftime(datefmt);
 
     if (this->language_ == "en" || this->language_ == "en-GB") {
