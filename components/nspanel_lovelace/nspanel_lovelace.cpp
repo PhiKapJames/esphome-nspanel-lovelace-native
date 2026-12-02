@@ -2249,7 +2249,21 @@ void NSPanelLovelace::process_button_press_(
   else if (button_type == button_type::cardUnlockUnlock) {
     auto page = this->page_mgr_.current_page();
     if (!page || !page->is_type(page_type::cardUnlock)) return;
-    // todo
+    auto card = static_cast<UnlockCard*> (page);
+    if (!dispatch_now()) return;
+    if (!card->check_pin(value)) {
+      // The PIN never reaches the screen, so a wrong entry can only be
+      // reported by re-rendering: that is also what clears the typed digits.
+      this->render_item_update_(page);
+      return;
+    }
+    if (card->get_destination().empty()) {
+      ESP_LOGW(TAG, "cardUnlock %s has no destination", page->get_uuid().c_str());
+      return;
+    }
+    // find_page() does not filter hidden pages, which is the point here: the
+    // destination of an unlock card is normally hidden.
+    this->render_page_(card->get_destination());
   }
   // select & input_select
   else if (

@@ -171,6 +171,7 @@ static std::vector<Call> calls;
 static std::vector<std::string> display;
 void NSPanelLovelace::setup() {}
 void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
+void NSPanelLovelace::render_item_update_(Page *) { display.emplace_back("tile update"); }
 void NSPanelLovelace::dump_config() {}
 void NSPanelLovelace::set_display_dim(uint8_t, uint8_t) {}
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}

@@ -934,6 +934,44 @@ static void test_unlock_card_render() {
   }
 }
 
+static void test_unlock_card_press() {
+  Panel panel;
+  panel.create_page<GridCard>("origin", "Origin", 0);
+  auto secret = panel.create_page<GridCard>("secret", "Secret", 10);
+  secret->set_hidden(true);
+  auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+
+  panel.page_mgr_.find_page("vault", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+  check(panel.page_mgr_.current_page() == card,
+        "wrong PIN leaves the unlock card current");
+  check(display == std::vector<std::string>{"tile update"},
+        "wrong PIN re-renders the pad so the typed digits clear");
+
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() == secret,
+        "correct PIN navigates to the hidden destination");
+
+  // A stray press while some other page is showing must not unlock anything.
+  panel.page_mgr_.find_page("vault", true);
+  panel.page_mgr_.find_page("origin", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() != secret,
+        "press ignored unless the unlock card is the current page");
+
+  auto novalue = panel.create_page<UnlockCard>("bare", "Bare", 10);
+  novalue->set_pin("1234");
+  panel.page_mgr_.find_page("bare", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.bare,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() == novalue,
+        "unlock card with no destination stays put");
+}
+
 int main() {
   test_uart_recovery();
   test_service_tile();
@@ -950,6 +988,7 @@ int main() {
   test_tile_callbacks();
   test_numeric_render();
   test_unlock_card_render();
+  test_unlock_card_press();
   test_uuid();
   return failures != 0;
 }
