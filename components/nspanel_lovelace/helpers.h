@@ -461,5 +461,41 @@ using psram_string = std::string;
 template<typename T> using psram_vector = std::vector<T>;
 #endif
 
+// Redacts an entered PIN/code from the raw incoming TFT trace. Only the
+// buttonPress2 event shape carries a typed code, as the 5th field of
+// "event,buttonPress2,<id>,<type>,<value>" (the HMI builds exactly this:
+// "event,buttonPress2," + entn + "," + <arm type> + "," + tCode). The code-
+// bearing types are the alarm numpad (arm_home/arm_away/arm_night/arm_vacation/
+// disarm) and the cardUnlock card; this mirrors the code-bearing subset of
+// button_type in types.h (helpers.h cannot include it: types.h includes
+// helpers.h), so keep the two in step. We require the leading "event," +
+// "buttonPress2," so a field in some other command that merely happens to
+// equal "disarm" is not redacted. The value is everything after the 4th comma,
+// so a value containing commas cannot leak past the redaction. An empty value
+// is left byte-for-byte unchanged.
+inline std::string redact_incoming_pin(const std::string &message) {
+  static constexpr const char *const code_types[] = {
+      "arm_home", "arm_away", "arm_night", "arm_vacation", "disarm",
+      "cardUnlock-unlock"};
+
+  static const std::string prefix = "event,buttonPress2,";
+  if (message.compare(0, prefix.size(), prefix) != 0) return message;
+
+  const size_t third = find_nth_of(',', 3, message);
+  const size_t fourth = find_nth_of(',', 4, message);
+  if (third == std::string::npos || fourth == std::string::npos)
+    return message;  // fewer than five fields: no value slot to redact
+
+  const std::string button_type(message, third + 1, fourth - third - 1);
+  bool is_code = false;
+  for (const char *type : code_types) {
+    if (button_type == type) { is_code = true; break; }
+  }
+  if (!is_code) return message;
+  if (fourth + 1 >= message.size()) return message;  // empty value: nothing to hide
+
+  return message.substr(0, fourth + 1) + "[redacted]";
+}
+
 } // namespace nspanel_lovelace
 } // namespace esphome

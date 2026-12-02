@@ -896,6 +896,284 @@ static void test_single_status_icon() {
         "single right status icon renders with a blank left side");
 }
 
+static void test_unlock_card_render() {
+  Panel panel;
+  auto card = panel.create_page<UnlockCard>("unlock-1", "Unlock", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+
+  check(std::string(card->get_render_type_str()) == "cardAlarm",
+        "unlock card renders on the cardAlarm numpad page");
+  check(card->is_type(page_type::cardUnlock),
+        "unlock card keeps the cardUnlock page type");
+  check(card->check_pin("1234"), "matching PIN accepted");
+  check(!card->check_pin("123"), "shorter PIN rejected");
+  check(!card->check_pin("01234"), "PIN compare is exact, not numeric");
+
+  std::string buffer;
+  const std::string &out = card->render(buffer);
+
+  // Everything after the shared navigation block: the alarm entity slot holds
+  // the navigate id, then one Unlock arm button, then six empty fields for the
+  // three unused arm slots, then the status icon, numpad and flashing flags.
+  // Upstream's generate_unlock_page ends with "~{numpad}~disable~": the alarm
+  // card's info-button slot is an empty trailing field, so the wire ends with a
+  // separator after "disable".
+  const std::string tail =
+      "navigate.unlock-1~" +
+      std::string(get_translation(translation_item::unlock)) +
+      "~cardUnlock-unlock~~~~~~~" +
+      std::string(icon_t::lock) + "~63488~enable~disable~";
+
+  // A plain card render is "entityUpd~title~<nav>", so this pins the whole
+  // message against the shared nav block instead of hard-coding its width.
+  auto plain = panel.create_page<GridCard>("plain", "Unlock", 10);
+  std::string plain_buffer;
+  const std::string expected = plain->render(plain_buffer) + "~" + tail;
+  check(out == expected,
+        "unlock wire is the shared nav plus the cardAlarm numpad fields");
+  if (out != expected) {
+    printf("     got:      %s\nexpected: %s\n", out.c_str(), expected.c_str());
+  }
+}
+
+static void test_unlock_card_press() {
+  Panel panel;
+  panel.create_page<GridCard>("origin", "Origin", 0);
+  auto secret = panel.create_page<GridCard>("secret", "Secret", 10);
+  secret->set_hidden(true);
+  auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+
+  panel.page_mgr_.find_page("vault", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+  check(panel.page_mgr_.current_page() == card,
+        "wrong PIN leaves the unlock card current");
+  check(display == std::vector<std::string>{"tile update"},
+        "wrong PIN re-renders the pad so the typed digits clear");
+
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() == secret,
+        "correct PIN navigates to the hidden destination");
+
+  // A stray press while some other page is showing must not unlock anything.
+  panel.page_mgr_.find_page("vault", true);
+  panel.page_mgr_.find_page("origin", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() != secret,
+        "press ignored unless the unlock card is the current page");
+
+  auto novalue = panel.create_page<UnlockCard>("bare", "Bare", 10);
+  novalue->set_pin("1234");
+  panel.page_mgr_.find_page("bare", true);
+  display.clear();
+  panel.frame("event,buttonPress2,navigate.bare,cardUnlock-unlock,1234");
+  check(panel.page_mgr_.current_page() == novalue,
+        "unlock card with no destination stays put");
+}
+
+static void test_pin_trace_redacted_but_callback_raw() {
+  Panel panel;
+  auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+  panel.create_page<GridCard>("secret", "Secret", 10);
+  panel.page_mgr_.find_page("vault", true);
+
+  std::vector<std::string> raw;
+  panel.add_incoming_msg_callback([&](std::string event) { raw.push_back(event); });
+  const std::string pressed = "event,buttonPress2,navigate.vault,cardUnlock-unlock,1234";
+  panel.frame(pressed);
+
+  // The on_incoming_msg automation trigger keeps the documented raw behaviour:
+  // only the generic "TFT CMD IN" debug trace is redacted (helpers.h), and that
+  // redaction is unit-tested in test_helpers.cpp. If the callback started
+  // redacting, this guard fires.
+  check(raw == std::vector<std::string>{pressed},
+        "on_incoming_msg still receives the raw PIN");
+}
+
+static void test_chart_card_render() {
+  Panel panel;
+  // A plain card render is "entityUpd~title~<nav>", so every expectation is
+  // pinned against the shared nav block instead of hard-coding its width.
+  auto plain = panel.create_page<GridCard>("plain", "Power", 10);
+  std::string plain_buffer;
+  const std::string nav = plain->render(plain_buffer);
+  const std::string axes = "~65504~Akku [%]~25:50:75:100";
+
+  // Two single-value sensors: each becomes one point. The HMI reads value fields
+  // until the first empty one, so trailing empties are pointless — the block is
+  // the real points plus the upstream trailing separator, with no padding.
+  auto card = panel.create_page<ChartCard>("chart-1", "Power", 10);
+  auto one = panel.create_entity("sensor.one");
+  one->set_state("10");
+  auto two = panel.create_entity("sensor.two");
+  two->set_state("75.5");
+  card->add_tile_entity(one);
+  card->add_tile_entity(two);
+  std::string buffer;
+  const std::string &out = card->render(buffer);
+  check(out == nav + axes + "~10~75.5~",
+        "two single-value sensors emit two points plus the trailing separator");
+  if (out != nav + axes + "~10~75.5~") {
+    printf("     got:      %s\nexpected: %s\n",
+      out.c_str(), (nav + axes + "~10~75.5~").c_str());
+  }
+
+  // A value update reaches the next render, which is what the sensor refresh
+  // for cardChart in on_entity_state_update_ exists for.
+  one->set_state("12.5");
+  std::string again;
+  check(card->render(again) == nav + axes + "~12.5~75.5~",
+        "a changed tile value re-renders into the wire");
+
+  // Colour and axis settings replace the defaults; with no tiles the block is
+  // just the trailing separator.
+  auto coloured = panel.create_page<ChartCard>("chart-2", "Power", 10);
+  coloured->set_color(0x001Fu);
+  coloured->set_y_axis_description("kWh");
+  coloured->set_y_axis_ticks("0:20:40");
+  std::string coloured_buffer;
+  check(coloured->render(coloured_buffer) == nav + "~31~kWh~0:20:40~",
+        "colour and axis settings replace the defaults, no tiles emits no points");
+
+  // A single packed labelled block passes through verbatim: the points are the
+  // "~" tokens inside the one state, not the entity count.
+  auto packed = panel.create_page<ChartCard>("chart-p", "Power", 10);
+  auto block = panel.create_entity("sensor.block");
+  block->set_state("19^22:00~17~12");
+  packed->add_tile_entity(block);
+  std::string packed_buffer;
+  check(packed->render(packed_buffer) == nav + axes + "~19^22:00~17~12~",
+        "a packed labelled block is emitted verbatim as three points");
+
+  // The cap is on point tokens, not entities: a packed block of 25 values keeps
+  // the first 24 and drops the 25th.
+  auto over = panel.create_page<ChartCard>("chart-o", "Power", 10);
+  auto many = panel.create_entity("sensor.many");
+  std::string packed25, expected25;
+  for (int i = 0; i < 25; i++) {
+    if (i) packed25 += "~";
+    packed25 += std::to_string(i);
+    if (i < 24) expected25 += "~" + std::to_string(i);
+  }
+  many->set_state(packed25);
+  over->add_tile_entity(many);
+  std::string over_buffer;
+  check(over->render(over_buffer) == nav + axes + expected25 + "~",
+        "the 25th point token is dropped, not the 25th entity");
+
+  // Gaps: an empty reading is omitted, not zeroed, so no interior empty field
+  // can stop the HMI's value loop.
+  auto gap = panel.create_page<ChartCard>("chart-g", "Power", 10);
+  auto g0 = panel.create_entity("sensor.g0"); g0->set_state("10");
+  auto g1 = panel.create_entity("sensor.g1"); g1->set_state("");
+  auto g2 = panel.create_entity("sensor.g2"); g2->set_state("30");
+  gap->add_tile_entity(g0);
+  gap->add_tile_entity(g1);
+  gap->add_tile_entity(g2);
+  std::string gap_buffer;
+  check(gap->render(gap_buffer) == nav + axes + "~10~30~",
+        "empty readings are omitted, not fabricated as zero");
+
+  // Byte budget: the HMI copies the command into a 275-byte strCommand variable,
+  // so long points are dropped whole (never cut in half) to stay within it.
+  auto big = panel.create_page<ChartCard>("chart-b", "Power", 10);
+  for (int i = 0; i < 24; i++) {
+    auto entity = panel.create_entity("sensor.b" + std::to_string(i));
+    entity->set_state("1234567890");
+    big->add_tile_entity(entity);
+  }
+  std::string big_buffer;
+  big->render(big_buffer);
+  const std::string prefix = nav + axes;
+  check(big_buffer.size() <= 275,
+        "chart command stays within the 275-byte TFT strCommand buffer");
+  check(big_buffer.rfind(prefix, 0) == 0, "byte-capped chart keeps the full header");
+  std::string body = big_buffer.substr(prefix.size());
+  check(!body.empty() && body.back() == '~',
+        "byte-capped chart keeps the trailing separator");
+  std::string pts = body.substr(0, body.size() - 1);
+  size_t n = 0, pos = 0; bool whole = true;
+  while (pos < pts.size()) {
+    if (pts.compare(pos, 11, "~1234567890") != 0) { whole = false; break; }
+    pos += 11; n++;
+  }
+  check(whole && pos == pts.size(), "no point is cut in half at the byte boundary");
+  check(n >= 1 && n < 24, "the byte budget drops trailing points before the 24 cap");
+  check(prefix.size() + 11 * (n + 1) + 1 > 275, "one more whole point would not fit");
+
+  // Oversize header: a header whose trailing separator would exceed 275 bytes
+  // can only reach the TFT already truncated, so the card emits nothing at all
+  // (an empty buffer is skipped by send_buffered_command_).
+  const std::string long_title(250, 'x');
+  auto bigt = panel.create_page<ChartCard>("chart-t", long_title, 10);
+  auto te = panel.create_entity("sensor.t"); te->set_state("5");
+  bigt->add_tile_entity(te);
+  std::string bigt_buffer = "sentinel";
+  bigt->render(bigt_buffer);
+  check(bigt_buffer.empty(),
+        "an oversize header emits nothing, not an oversized command");
+
+  // Exact boundary: header + trailing separator landing on exactly 275 bytes
+  // is a valid command and must be sent whole; one byte more emits nothing.
+  // The header is linear in title length (nav and axis fields are fixed), so
+  // measure a 1-char-title card and derive both titles from it.
+  auto probe = panel.create_page<ChartCard>("chart-e", "T", 10);
+  std::string probe_buffer;
+  probe->render(probe_buffer);
+  const size_t fit_len = 275 - (probe_buffer.size() - 1);  // with trailing '~'
+  auto fits = panel.create_page<ChartCard>("chart-f", std::string(fit_len, 'f'), 10);
+  std::string fits_buffer;
+  fits->render(fits_buffer);
+  check(fits_buffer.size() == 275 && fits_buffer.back() == '~',
+        "a header ending exactly at 275 bytes is sent whole");
+  auto over_b = panel.create_page<ChartCard>("chart-x", std::string(fit_len + 1, 'x'), 10);
+  std::string over_b_buffer = "sentinel";
+  over_b->render(over_b_buffer);
+  check(over_b_buffer.empty(),
+        "one byte past 275 in the header emits nothing");
+}
+
+// The cardChart sensor-refresh branch, driven through the real HA state
+// callback, debounce timeout, force flag and render queue (loop consumes the
+// flag into render_item_update_), not a direct ChartCard.render call.
+static void test_chart_refresh_scope() {
+  Panel panel;
+  auto in1 = panel.create_entity("sensor.in1");
+  auto other = panel.create_entity("sensor.other");
+  auto chart = panel.create_page<ChartCard>("chart-r", "Power", 10);
+  chart->add_tile_entity(in1);
+  auto home = panel.create_entity("sensor.home");
+  auto power = panel.create_page<PowerCard>("power-r", home, "Power", 10);
+  static_cast<void>(power);
+
+  panel.page_mgr_.find_page("chart-r", true);
+  display.clear();
+  panel.on_entity_attribute_update_("sensor.in1", "state", "42");
+  panel.run_timeout("sensor.in1");
+  check(display == std::vector<std::string>{"tile update"},
+        "a chart's own sensor update queues a render through the queue");
+
+  display.clear();
+  panel.on_entity_attribute_update_("sensor.other", "state", "1");
+  panel.run_timeout("sensor.other");
+  check(display.empty(),
+        "a sensor outside the chart no longer queues a chart render");
+
+  // PowerCard keeps its existing any-sensor refresh behaviour.
+  panel.page_mgr_.find_page("power-r", true);
+  display.clear();
+  panel.on_entity_attribute_update_("sensor.other", "state", "2");
+  panel.run_timeout("sensor.other");
+  check(display == std::vector<std::string>{"tile update"},
+        "cardPower still refreshes for any sensor update");
+}
+
 int main() {
   test_uart_recovery();
   test_service_tile();
@@ -911,6 +1189,11 @@ int main() {
   test_thermostat_steps();
   test_tile_callbacks();
   test_numeric_render();
+  test_unlock_card_render();
+  test_unlock_card_press();
+  test_pin_trace_redacted_but_callback_raw();
+  test_chart_card_render();
+  test_chart_refresh_scope();
   test_uuid();
   return failures != 0;
 }

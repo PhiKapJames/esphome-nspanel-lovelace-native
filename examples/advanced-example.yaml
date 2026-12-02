@@ -168,6 +168,39 @@ nspanel_lovelace:
             value: heat-pump
             color: 63488    # red (#FF0000) - active when running
 
+    - type: cardUnlock
+      sleep_timeout: 30
+      title: Vault
+      # Digits only, 4-10 characters (the panel numpad field holds 10). Compared
+      # on the panel; never sent to
+      # the screen, but stored plaintext in the compiled firmware.
+      pin: '1234'
+      # The id of the card to open after a correct PIN (can be hidden: true)
+      destination: vault_devices
+
+    - type: cardGrid
+      id: vault_devices
+      hidden: true
+      sleep_timeout: 30
+      title: Vault Devices
+      entities:
+        - entity_id: switch.secret_gadget
+          name: Gadget
+
+    - type: cardChart
+      sleep_timeout: 30
+      title: Battery
+      # 1-24 sensor entities. Each value is sent to the chart verbatim, so
+      # one template sensor can emit all 24 points joined with '~' (see
+      # docs/card-chart.md), or list one sensor per bar.
+      entities:
+        - sensor.battery_level
+        - sensor.battery_history
+      # Optional; defaults shown (RGB565, see docs/card-chart.md)
+      # color: 65504
+      # y_axis_description: 'Akku [%]'
+      # y_axis_ticks: '25:50:75:100'
+
 logger:
   baud_rate: 115200
 
