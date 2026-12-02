@@ -109,6 +109,105 @@ protected:
 };
 
 /*
+ * =============== UnlockCard ===============
+ */
+
+// PIN-gated navigation to a hidden card. The HMI has no cardUnlock page: this
+// reuses the cardAlarm numpad layout with a single Unlock button, so
+// render_type_ is cardAlarm while type_ stays cardUnlock for the press
+// handler's page guard. The PIN is never sent to the screen; the panel echoes
+// the typed code back and check_pin() compares it on-device.
+class UnlockCard : public Card {
+public:
+  UnlockCard(const std::string &uuid);
+  UnlockCard(const std::string &uuid, const std::string &title);
+  UnlockCard(
+      const std::string &uuid, const std::string &title,
+      const uint16_t sleep_timeout);
+
+  void accept(PageVisitor& visitor) override;
+
+  void set_pin(const std::string &pin) { this->pin_ = pin; }
+  void set_destination(const std::string &destination) {
+    this->destination_ = destination;
+  }
+  const std::string &get_pin() const { return this->pin_; }
+  const std::string &get_destination() const { return this->destination_; }
+
+  // Exact compare on purpose: upstream compares as int, so 0123 would match 123.
+  bool check_pin(const std::string &value) const {
+    return !this->pin_.empty() && value == this->pin_;
+  }
+
+  std::string &render(std::string &buffer) override;
+
+  // rgb565 red, matching the backend's rgb_dec565([255, 0, 0])
+  static constexpr uint16_t COLOR_UNLOCK = 0xF800u;
+
+protected:
+  void init_items_(const std::string &uuid);
+
+  std::unique_ptr<AlarmButtonItem> unlock_button_;
+  std::unique_ptr<AlarmIconItem> status_icon_;
+  std::string pin_, destination_;
+};
+
+/*
+ * =============== ChartCard ===============
+ */
+
+// A values-only bar chart. The panel fetches nothing, so every tile entity
+// must carry its own pre-formatted value: one template sensor emitting
+// "10~20~30", or N sensors holding one number each. The '~'-joined values are
+// counted as point tokens (not entities), empty readings are omitted, and the
+// block is capped at MAX_TILE_ENTITIES points and at the TFT's command buffer.
+class ChartCard : public Card {
+public:
+  ChartCard(const std::string &uuid);
+  ChartCard(const std::string &uuid, const std::string &title);
+  ChartCard(
+      const std::string &uuid, const std::string &title,
+      const uint16_t sleep_timeout);
+
+  void accept(PageVisitor& visitor) override;
+
+  // Beyond MAX_TILE_ENTITIES the extra entities are ignored, so the wire
+  // keeps at most 24 bars.
+  void add_tile_entity(const std::shared_ptr<Entity> &entity);
+
+  // True if the entity contributes a value point to this chart; used to
+  // scope sensor-triggered page refreshes to the card's own entities.
+  bool uses_entity(const Entity *entity) const {
+    for (const auto &e : this->tile_entities_)
+      if (e.get() == entity) return true;
+    return false;
+  }
+
+  void set_color(const uint16_t color) { this->color_ = color; }
+  void set_y_axis_description(const std::string &text) {
+    this->y_axis_description_ = text;
+  }
+  void set_y_axis_ticks(const std::string &ticks) { this->y_axis_ticks_ = ticks; }
+
+  std::string &render(std::string &buffer) override;
+
+  // The HMI chart page has a fixed number of bars.
+  static constexpr int MAX_TILE_ENTITIES = 24;
+  // The v4.3.3 cardChart page copies the incoming command into a string
+  // variable sized 275 ("strCommand", Max. Text Size 275); a longer command is
+  // truncated by the TFT and parses as garbage, so the whole entityUpd must fit.
+  static constexpr size_t MAX_CHART_COMMAND_BYTES = 275;
+
+protected:
+  // rgb565 yellow and the axis labels the upstream backend defaults to, so a
+  // card with no chart options sends the same payload as upstream.
+  uint16_t color_ = 65504u;
+  std::string y_axis_description_ = "Akku [%]";
+  std::string y_axis_ticks_ = "25:50:75:100";
+  std::vector<std::shared_ptr<Entity>> tile_entities_;
+};
+
+/*
  * =============== ThermoCard ===============
  */
 
