@@ -18,6 +18,7 @@ This is the PhiKapJames fork of `olicooper/esphome-nspanel-lovelace-native`. For
 | `ef1f706` version floor | **Skip** — fork floor is 2026.11.0 | — |
 | `dbf4679` `precision` key | **Defer** with #70 | — |
 | `5b013c6` secrets `api_key` | Covered by the example-encryption plan | — |
+| `pages.py` `generate_unlock_page` / `generate_chart_page` (joBr99 backend) | Re-implemented from the pinned wire contract, not a code port. Deliberate divergences: exact (not int) PIN compare, `pin` required, chart values come from configured sensor states (no device-side `get_history`), colour/axis labels configurable with upstream-identical defaults | feature branch |
 
 ## Deliberate divergences — preserve when porting
 
