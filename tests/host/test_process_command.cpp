@@ -896,6 +896,44 @@ static void test_single_status_icon() {
         "single right status icon renders with a blank left side");
 }
 
+static void test_unlock_card_render() {
+  Panel panel;
+  auto card = panel.create_page<UnlockCard>("unlock-1", "Unlock", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+
+  check(std::string(card->get_render_type_str()) == "cardAlarm",
+        "unlock card renders on the cardAlarm numpad page");
+  check(card->is_type(page_type::cardUnlock),
+        "unlock card keeps the cardUnlock page type");
+  check(card->check_pin("1234"), "matching PIN accepted");
+  check(!card->check_pin("123"), "shorter PIN rejected");
+  check(!card->check_pin("01234"), "PIN compare is exact, not numeric");
+
+  std::string buffer;
+  const std::string &out = card->render(buffer);
+
+  // Everything after the shared navigation block: the alarm entity slot holds
+  // the navigate id, then one Unlock arm button, then six empty fields for the
+  // three unused arm slots, then the status icon, numpad and flashing flags.
+  const std::string tail =
+      "navigate.unlock-1~" +
+      std::string(get_translation(translation_item::unlock)) +
+      "~cardUnlock-unlock~~~~~~~" +
+      std::string(icon_t::lock) + "~63488~enable~disable";
+
+  // A plain card render is "entityUpd~title~<nav>", so this pins the whole
+  // message against the shared nav block instead of hard-coding its width.
+  auto plain = panel.create_page<GridCard>("plain", "Unlock", 10);
+  std::string plain_buffer;
+  const std::string expected = plain->render(plain_buffer) + "~" + tail;
+  check(out == expected,
+        "unlock wire is the shared nav plus the cardAlarm numpad fields");
+  if (out != expected) {
+    printf("     got:      %s\nexpected: %s\n", out.c_str(), expected.c_str());
+  }
+}
+
 int main() {
   test_uart_recovery();
   test_service_tile();
@@ -911,6 +949,7 @@ int main() {
   test_thermostat_steps();
   test_tile_callbacks();
   test_numeric_render();
+  test_unlock_card_render();
   test_uuid();
   return failures != 0;
 }

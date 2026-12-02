@@ -109,6 +109,50 @@ protected:
 };
 
 /*
+ * =============== UnlockCard ===============
+ */
+
+// PIN-gated navigation to a hidden card. The HMI has no cardUnlock page: this
+// reuses the cardAlarm numpad layout with a single Unlock button, so
+// render_type_ is cardAlarm while type_ stays cardUnlock for the press
+// handler's page guard. The PIN is never sent to the screen; the panel echoes
+// the typed code back and check_pin() compares it on-device.
+class UnlockCard : public Card {
+public:
+  UnlockCard(const std::string &uuid);
+  UnlockCard(const std::string &uuid, const std::string &title);
+  UnlockCard(
+      const std::string &uuid, const std::string &title,
+      const uint16_t sleep_timeout);
+
+  void accept(PageVisitor& visitor) override;
+
+  void set_pin(const std::string &pin) { this->pin_ = pin; }
+  void set_destination(const std::string &destination) {
+    this->destination_ = destination;
+  }
+  const std::string &get_pin() const { return this->pin_; }
+  const std::string &get_destination() const { return this->destination_; }
+
+  // Exact compare on purpose: upstream compares as int, so 0123 would match 123.
+  bool check_pin(const std::string &value) const {
+    return !this->pin_.empty() && value == this->pin_;
+  }
+
+  std::string &render(std::string &buffer) override;
+
+  // rgb565 red, matching the backend's rgb_dec565([255, 0, 0])
+  static constexpr uint16_t COLOR_UNLOCK = 0xF800u;
+
+protected:
+  void init_items_(const std::string &uuid);
+
+  std::unique_ptr<AlarmButtonItem> unlock_button_;
+  std::unique_ptr<AlarmIconItem> status_icon_;
+  std::string pin_, destination_;
+};
+
+/*
  * =============== ThermoCard ===============
  */
 

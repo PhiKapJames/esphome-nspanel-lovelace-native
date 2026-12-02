@@ -208,6 +208,64 @@ std::string &AlarmCard::render(std::string &buffer) {
 }
 
 /*
+ * =============== UnlockCard ===============
+ */
+
+UnlockCard::UnlockCard(const std::string &uuid) :
+    Card(page_type::cardUnlock, uuid) {
+  this->init_items_(uuid);
+}
+
+UnlockCard::UnlockCard(
+    const std::string &uuid, const std::string &title) :
+    Card(page_type::cardUnlock, uuid, title) {
+  this->init_items_(uuid);
+}
+
+UnlockCard::UnlockCard(
+    const std::string &uuid, const std::string &title,
+    const uint16_t sleep_timeout) :
+    Card(page_type::cardUnlock, uuid, title, sleep_timeout) {
+  this->init_items_(uuid);
+}
+
+void UnlockCard::init_items_(const std::string &uuid) {
+  // The HMI only has the alarm numpad page to show a PIN pad on.
+  this->set_render_type(page_type::cardAlarm);
+  this->unlock_button_ = std::unique_ptr<AlarmButtonItem>(
+    new AlarmButtonItem(std::string("navigate.").append(uuid),
+      button_type::cardUnlockUnlock,
+      get_translation(translation_item::unlock)));
+  this->status_icon_ = std::unique_ptr<AlarmIconItem>(
+    new AlarmIconItem(std::string(uuid).append("_s"),
+      icon_t::lock, COLOR_UNLOCK));
+}
+
+void UnlockCard::accept(PageVisitor& visitor) { visitor.visit(*this); }
+
+// entityUpd~{title}~{nav}~{navigate id}~Unlock~cardUnlock-unlock~(6 empty
+// arm fields)~{icon}~{iconColor}~{numpad}~{flashing}
+std::string &UnlockCard::render(std::string &buffer) {
+  buffer.assign(this->get_render_instruction())
+      .append(1, SEPARATOR)
+      .append(this->get_title())
+      .append(1, SEPARATOR);
+
+  this->render_nav(buffer).append(1, SEPARATOR);
+
+  buffer.append("navigate.").append(this->get_uuid());
+  buffer.append(1, SEPARATOR).append(this->unlock_button_->render());
+  // Four arm slots, one used: two empty fields for each unused slot.
+  buffer.append(6, SEPARATOR);
+  buffer.append(1, SEPARATOR).append(this->status_icon_->render());
+  // The numpad is always needed here, and nothing flashes.
+  buffer.append(1, SEPARATOR).append(generic_type::enable);
+  buffer.append(1, SEPARATOR).append(generic_type::disable);
+
+  return buffer;
+}
+
+/*
  * =============== ThermoCard ===============
  */
 
