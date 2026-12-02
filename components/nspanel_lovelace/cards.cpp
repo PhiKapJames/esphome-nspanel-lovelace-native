@@ -266,6 +266,57 @@ std::string &UnlockCard::render(std::string &buffer) {
 }
 
 /*
+ * =============== ChartCard ===============
+ */
+
+ChartCard::ChartCard(const std::string &uuid) :
+    Card(page_type::cardChart, uuid) {}
+
+ChartCard::ChartCard(
+    const std::string &uuid, const std::string &title) :
+    Card(page_type::cardChart, uuid, title) {}
+
+ChartCard::ChartCard(
+    const std::string &uuid, const std::string &title,
+    const uint16_t sleep_timeout) :
+    Card(page_type::cardChart, uuid, title, sleep_timeout) {}
+
+void ChartCard::accept(PageVisitor& visitor) { visitor.visit(*this); }
+
+void ChartCard::add_tile_entity(const std::shared_ptr<Entity> &entity) {
+  if (this->tile_entities_.size() >= (size_t) MAX_TILE_ENTITIES) return;
+  this->tile_entities_.push_back(entity);
+}
+
+// entityUpd~{title}~{nav}~{color}~{yAxisDescription}~{yAxisTicks}~{v1}...{v24}~
+std::string &ChartCard::render(std::string &buffer) {
+  buffer.assign(this->get_render_instruction())
+      .append(1, SEPARATOR)
+      .append(this->get_title())
+      .append(1, SEPARATOR);
+
+  this->render_nav(buffer).append(1, SEPARATOR);
+
+  buffer.append(std::to_string(this->color_))
+      .append(1, SEPARATOR)
+      .append(this->y_axis_description_)
+      .append(1, SEPARATOR)
+      .append(this->y_axis_ticks_);
+
+  // Upstream always sends exactly 24 value fields and terminates each with a
+  // separator, so missing points stay empty fields and the bar layout on the
+  // HMI cannot shift.
+  for (int i = 0; i < MAX_TILE_ENTITIES; i++) {
+    buffer.append(1, SEPARATOR);
+    if (i < (int) this->tile_entities_.size())
+      buffer.append(this->tile_entities_[i]->get_state());
+  }
+  buffer.append(1, SEPARATOR);
+
+  return buffer;
+}
+
+/*
  * =============== ThermoCard ===============
  */
 

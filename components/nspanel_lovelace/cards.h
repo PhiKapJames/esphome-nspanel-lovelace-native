@@ -153,6 +153,48 @@ protected:
 };
 
 /*
+ * =============== ChartCard ===============
+ */
+
+// A values-only bar chart. The panel fetches nothing, so every tile entity
+// must carry its own pre-formatted value: one template sensor emitting
+// "10~20~30", or N sensors holding one number each. Values are joined
+// verbatim, which is why '~' is the field separator on the wire.
+class ChartCard : public Card {
+public:
+  ChartCard(const std::string &uuid);
+  ChartCard(const std::string &uuid, const std::string &title);
+  ChartCard(
+      const std::string &uuid, const std::string &title,
+      const uint16_t sleep_timeout);
+
+  void accept(PageVisitor& visitor) override;
+
+  // Beyond MAX_TILE_ENTITIES the extra entities are ignored, so the wire
+  // keeps its fixed 24-field shape.
+  void add_tile_entity(const std::shared_ptr<Entity> &entity);
+
+  void set_color(const uint16_t color) { this->color_ = color; }
+  void set_y_axis_description(const std::string &text) {
+    this->y_axis_description_ = text;
+  }
+  void set_y_axis_ticks(const std::string &ticks) { this->y_axis_ticks_ = ticks; }
+
+  std::string &render(std::string &buffer) override;
+
+  // The HMI chart page has a fixed number of bars.
+  static constexpr int MAX_TILE_ENTITIES = 24;
+
+protected:
+  // rgb565 yellow and the axis labels the upstream backend defaults to, so a
+  // card with no chart options sends the same payload as upstream.
+  uint16_t color_ = 65504u;
+  std::string y_axis_description_ = "Akku [%]";
+  std::string y_axis_ticks_ = "25:50:75:100";
+  std::vector<std::shared_ptr<Entity>> tile_entities_;
+};
+
+/*
  * =============== ThermoCard ===============
  */
 

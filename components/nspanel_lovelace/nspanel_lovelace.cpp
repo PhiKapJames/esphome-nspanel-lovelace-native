@@ -2530,10 +2530,12 @@ void NSPanelLovelace::on_entity_attribute_update_(
       force_current_page_update_ = true;
       return;
     }
-    // PowerCard renders its home_entity_id inline (not as a tile item), so the item
-    // loop above never matches it; refresh when the home sensor updates.
+    // PowerCard renders its home_entity_id and ChartCard its tile values
+    // inline (not as tile items), so the item loop above never matches them;
+    // refresh when a sensor updates.
     else if (entity_type == entity_type::sensor &&
-        page->is_type(page_type::cardPower)) {
+        (page->is_type(page_type::cardPower) ||
+         page->is_type(page_type::cardChart))) {
       force_current_page_update_ = true;
       return;
     }

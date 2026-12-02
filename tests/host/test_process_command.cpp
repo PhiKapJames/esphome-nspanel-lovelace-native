@@ -972,6 +972,76 @@ static void test_unlock_card_press() {
         "unlock card with no destination stays put");
 }
 
+static void test_chart_card_render() {
+  Panel panel;
+  auto card = panel.create_page<ChartCard>("chart-1", "Power", 10);
+  auto one = panel.create_entity("sensor.one");
+  one->set_state("10");
+  auto two = panel.create_entity("sensor.two");
+  two->set_state("75.5");
+  card->add_tile_entity(one);
+  card->add_tile_entity(two);
+
+  std::string buffer;
+  const std::string &out = card->render(buffer);
+
+  // Upstream sends exactly 24 value fields, each terminated by a separator
+  // (the trailing separator is part of its wire format), so the bar layout
+  // on the HMI can never shift.
+  const std::string axes = "~65504~Akku [%]~25:50:75:100";
+  const std::string tail =
+      axes + "~10~75.5" + std::string(24 - 2 + 1, '~');
+
+  // A plain card render is "entityUpd~title~<nav>", so this pins the whole
+  // message against the shared nav block instead of hard-coding its width.
+  auto plain = panel.create_page<GridCard>("plain", "Power", 10);  std::string plain_buffer;
+  const std::string expected = plain->render(plain_buffer) + tail;
+  check(out == expected, "chart wire is the shared nav plus colour, axes and values");
+  if (out != expected) {
+    printf("     got:      %s\nexpected: %s\n", out.c_str(), expected.c_str());
+  }
+
+  // A value update reaches the next render, which is what the sensor refresh
+  // for cardChart in on_entity_state_update_ exists for.
+  one->set_state("12.5");
+  std::string again;
+  check(card->render(again) ==
+        plain->render(plain_buffer) + axes + "~12.5~75.5" +
+        std::string(24 - 2 + 1, '~'),
+        "a changed tile value re-renders into the wire");
+
+  auto coloured = panel.create_page<ChartCard>("chart-2", "Power", 10);
+  coloured->set_color(0x001Fu);
+  coloured->set_y_axis_description("kWh");
+  coloured->set_y_axis_ticks("0:20:40");
+  std::string coloured_buffer;
+  const std::string coloured_expected =
+      plain->render(plain_buffer) + "~31~kWh~0:20:40" +
+      std::string(24 + 1, '~');
+  check(coloured->render(coloured_buffer) == coloured_expected,
+        "colour and axis settings replace the defaults, no tiles pads all fields");
+  if (coloured_buffer != coloured_expected) {
+    printf("     got:      %s\nexpected: %s\n",
+      coloured_buffer.c_str(), coloured_expected.c_str());
+  }
+
+  // The HMI draws a fixed number of bars: excess entities are ignored and
+  // missing ones stay empty fields so the format never shifts.
+  auto capped = panel.create_page<ChartCard>("chart-3", "Power", 10);
+  std::string values;
+  for (int i = 0; i < 26; i++) {
+    auto entity = panel.create_entity("sensor.cap" + std::to_string(i));
+    entity->set_state("1");
+    capped->add_tile_entity(entity);
+    if (i < ChartCard::MAX_TILE_ENTITIES) values += "~1";
+  }
+  const std::string cap_expected =
+      plain->render(plain_buffer) + axes + values + "~";
+  std::string capped_buffer;
+  check(capped->render(capped_buffer) == cap_expected,
+        "only the first 24 tiles render and the rest are ignored");
+}
+
 int main() {
   test_uart_recovery();
   test_service_tile();
@@ -989,6 +1059,7 @@ int main() {
   test_numeric_render();
   test_unlock_card_render();
   test_unlock_card_press();
+  test_chart_card_render();
   test_uuid();
   return failures != 0;
 }
