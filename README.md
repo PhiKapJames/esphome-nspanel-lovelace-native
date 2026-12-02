@@ -70,10 +70,12 @@ On-board PSRAM is used automatically and configured during code generation with 
 ## Feature reference
 
 - [Power Card (`cardPower`)](docs/card-power.md) — home energy overview with up to six surrounding entities.
+- [Unlock Card (`cardUnlock`)](docs/card-unlock.md) — PIN-gated access to a hidden card, rendered on the alarm numpad.
+- [Chart Card (`cardChart`)](docs/card-chart.md) — 24-bar chart; how to feed it history from the HA side.
 - [Screensaver weather](docs/screensaver-weather.md) — daily forecasts, the lost-reply limitation, and the opt-in restart workaround.
 - [Arbitrary service-call tiles](docs/service-call-tiles.md) — call any Home Assistant service from a `service.*` tile.
 
-Working cards: `cardGrid`, `cardGrid2`, `cardEntities`, `cardQR`, `cardAlarm`, `cardThermo`, `cardMedia`, `cardPower`. Most entity types display on cards; lights, switches, sensors and scenes are tested, along with `popupLight` and `popupTimer`. `cardUnlock` and `cardChart` are not supported yet. See the [HMI readme](https://github.com/joBr99/nspanel-lovelace-ui/tree/main/HMI) for card details.
+Working cards: `cardGrid`, `cardGrid2`, `cardEntities`, `cardQR`, `cardAlarm`, `cardThermo`, `cardMedia`, `cardPower`, `cardUnlock`, `cardChart`. Most entity types display on cards; lights, switches, sensors and scenes are tested, along with `popupLight` and `popupTimer`. See the [HMI readme](https://github.com/joBr99/nspanel-lovelace-ui/tree/main/HMI) for card details.
 
 ## Contributing
 
