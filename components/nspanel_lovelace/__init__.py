@@ -490,10 +490,13 @@ def get_card_entities_length_limits(card_type: str, model: str = 'eu') -> list[i
 def valid_unlock_pin(value):
     """A cardUnlock PIN: the panel numpad can only enter digits, and the
     on-device compare is an exact string match, so spaces or signs would
-    silently make a PIN unreachable."""
+    silently make a PIN unreachable. The v4.3.3 HMI numpad field (tCode) is 10
+    characters on EU, US-landscape and US-portrait, so a longer PIN could never
+    be typed. fullmatch (not match with '$') rejects a trailing newline that '$'
+    would otherwise allow."""
     value = cv.string_strict(value)
-    if not re.match(r"^[0-9]{4,12}$", value):
-        raise cv.Invalid("PIN must be 4 to 12 digits")
+    if not re.fullmatch(r"[0-9]{4,10}", value):
+        raise cv.Invalid("PIN must be 4 to 10 digits")
     return value
 
 def validate_config(config):

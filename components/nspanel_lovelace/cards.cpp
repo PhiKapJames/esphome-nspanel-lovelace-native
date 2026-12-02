@@ -258,9 +258,11 @@ std::string &UnlockCard::render(std::string &buffer) {
   // Four arm slots, one used: two empty fields for each unused slot.
   buffer.append(6, SEPARATOR);
   buffer.append(1, SEPARATOR).append(this->status_icon_->render());
-  // The numpad is always needed here, and nothing flashes.
+  // The numpad is always needed here, and nothing flashes. Upstream ends the
+  // command with a trailing separator after the flashing flag (the alarm card's
+  // info-button slot is an empty field), so the wire ends with "~disable~".
   buffer.append(1, SEPARATOR).append(generic_type::enable);
-  buffer.append(1, SEPARATOR).append(generic_type::disable);
+  buffer.append(1, SEPARATOR).append(generic_type::disable).append(1, SEPARATOR);
 
   return buffer;
 }
@@ -288,7 +290,7 @@ void ChartCard::add_tile_entity(const std::shared_ptr<Entity> &entity) {
   this->tile_entities_.push_back(entity);
 }
 
-// entityUpd~{title}~{nav}~{color}~{yAxisDescription}~{yAxisTicks}~{v1}...{v24}~
+// entityUpd~{title}~{nav}~{color}~{yAxisDescription}~{yAxisTicks}~{v1}~...~{vN}~
 std::string &ChartCard::render(std::string &buffer) {
   buffer.assign(this->get_render_instruction())
       .append(1, SEPARATOR)
@@ -303,13 +305,47 @@ std::string &ChartCard::render(std::string &buffer) {
       .append(1, SEPARATOR)
       .append(this->y_axis_ticks_);
 
-  // Upstream always sends exactly 24 value fields and terminates each with a
-  // separator, so missing points stay empty fields and the bar layout on the
-  // HMI cannot shift.
-  for (int i = 0; i < MAX_TILE_ENTITIES; i++) {
-    buffer.append(1, SEPARATOR);
-    if (i < (int) this->tile_entities_.size())
-      buffer.append(this->tile_entities_[i]->get_state());
+  // The header plus the mandatory trailing separator must themselves fit the
+  // strCommand buffer: a title/axis text long enough to exceed it is invalid
+  // config, and any command over 275 bytes reaches the TFT already truncated.
+  // Emit nothing (the empty buffer skips the send) rather than an oversized
+  // command or a truncated header.
+  if (buffer.size() + 1 > MAX_CHART_COMMAND_BYTES) {
+    buffer.clear();
+    return buffer;
+  }
+
+  // The point region is every tile state read as "~"-separated point tokens,
+  // not one field per entity: a single sensor may itself carry a packed
+  // "10~20~30" block, so counting entities is wrong. The HMI value loop stops
+  // at the first empty field, so an empty reading is omitted rather than sent
+  // as a blank field (which would truncate the rest) or a fabricated zero.
+  // Points are capped at MAX_TILE_ENTITIES, and whole trailing points are
+  // dropped so the command fits the TFT's 275-byte buffer. The upstream
+  // trailing separator is always kept so a valid payload stays byte-aligned.
+  int points = 0;
+  bool stop = false;
+  for (const auto &entity : this->tile_entities_) {
+    const std::string &state = entity->get_state();
+    size_t start = 0;
+    while (true) {
+      size_t end = state.find(SEPARATOR, start);
+      const bool last = (end == std::string::npos);
+      if (last) end = state.size();
+      if (end > start) {
+        const size_t len = end - start;
+        if (points >= MAX_TILE_ENTITIES ||
+            buffer.size() + 1 + len + 1 > MAX_CHART_COMMAND_BYTES) {
+          stop = true;
+          break;
+        }
+        buffer.append(1, SEPARATOR).append(state, start, len);
+        points++;
+      }
+      if (last) break;
+      start = end + 1;
+    }
+    if (stop) break;
   }
   buffer.append(1, SEPARATOR);
 

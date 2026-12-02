@@ -161,7 +161,8 @@ nspanel_lovelace:
     - type: cardUnlock
       sleep_timeout: 30
       title: Vault
-      # Digits only, 4-12 characters. Compared on the panel; never sent to
+      # Digits only, 4-10 characters (the panel numpad field holds 10). Compared
+      # on the panel; never sent to
       # the screen, but stored plaintext in the compiled firmware.
       pin: '1234'
       # The id of the card to open after a correct PIN (can be hidden: true)

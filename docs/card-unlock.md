@@ -9,7 +9,7 @@ The HMI has no `cardUnlock` page: the card reuses the alarm numpad layout (`card
 | Key | Required | Description |
 |-----|----------|-------------|
 | `type` | Yes | Must be `cardUnlock` |
-| `pin` | Yes | Digits only, 4–12 characters |
+| `pin` | Yes | Digits only, 4–10 characters (the panel numpad field holds 10) |
 | `destination` | No | The `id` of the card to open on a correct PIN. The destination may be (and normally is) `hidden: true` |
 | `id` | No | Explicit card id (otherwise auto-generated) |
 | `title` | No | Card title shown in the numpad header |

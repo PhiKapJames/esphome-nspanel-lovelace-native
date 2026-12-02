@@ -516,16 +516,33 @@ def test_card_unlock_pin_is_required(tmp_path: Path) -> None:
     assert "pin" in out, out
 
 
-@pytest.mark.parametrize("pin", ["12", "123", "1234567890123", "12a4", "abcd", "12 4", "-1234"])
-def test_card_unlock_pin_must_be_4_to_12_digits(tmp_path: Path, pin: str) -> None:
+@pytest.mark.parametrize("pin", [
+    "12", "123",                       # too short
+    "12345678901", "1234567890123",    # 11 and 13: longer than the HMI numpad field
+    "12a4", "abcd", "12 4", "-1234",   # non-digit
+])
+def test_card_unlock_pin_must_be_4_to_10_digits(tmp_path: Path, pin: str) -> None:
     body = CARD_UNLOCK_BODY.format(pin=pin)
     result = esphome_config(tmp_path, body, name=f"unlock-pin-{abs(hash(pin)) % 1000}")
     assert result.returncode != 0, f"pin '{pin}' should be rejected:\n{result.stdout}"
     out = result.stdout + result.stderr
-    assert "PIN must be 4 to 12 digits" in out, out
+    assert "PIN must be 4 to 10 digits" in out, out
 
 
-@pytest.mark.parametrize("pin", ["1234", "0000", "123456789012"])
+def test_card_unlock_pin_rejects_trailing_newline(tmp_path: Path) -> None:
+    # A double-quoted YAML scalar turns \n into a real newline. Python's '$'
+    # matches before a trailing newline, so a plain match() would accept this and
+    # the panel would then hold a PIN it can never send. fullmatch rejects it.
+    body = CARD_UNLOCK_BODY.format(pin="12345").replace(
+        "      pin: '12345'\n", '      pin: "12345\\n"\n'
+    )
+    result = esphome_config(tmp_path, body, name="unlock-pin-newline")
+    assert result.returncode != 0, f"pin with trailing newline should be rejected:\n{result.stdout}"
+    out = result.stdout + result.stderr
+    assert "PIN must be 4 to 10 digits" in out, out
+
+
+@pytest.mark.parametrize("pin", ["1234", "0000", "1234567890", "0123456789"])
 def test_card_unlock_accepts_digit_pins(pin: str, tmp_path: Path) -> None:
     body = CARD_UNLOCK_BODY.format(pin=pin)
     result = esphome_config(tmp_path, body, name=f"unlock-good-{abs(hash(pin)) % 1000}")

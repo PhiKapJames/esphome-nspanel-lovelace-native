@@ -158,8 +158,9 @@ protected:
 
 // A values-only bar chart. The panel fetches nothing, so every tile entity
 // must carry its own pre-formatted value: one template sensor emitting
-// "10~20~30", or N sensors holding one number each. Values are joined
-// verbatim, which is why '~' is the field separator on the wire.
+// "10~20~30", or N sensors holding one number each. The '~'-joined values are
+// counted as point tokens (not entities), empty readings are omitted, and the
+// block is capped at MAX_TILE_ENTITIES points and at the TFT's command buffer.
 class ChartCard : public Card {
 public:
   ChartCard(const std::string &uuid);
@@ -171,8 +172,16 @@ public:
   void accept(PageVisitor& visitor) override;
 
   // Beyond MAX_TILE_ENTITIES the extra entities are ignored, so the wire
-  // keeps its fixed 24-field shape.
+  // keeps at most 24 bars.
   void add_tile_entity(const std::shared_ptr<Entity> &entity);
+
+  // True if the entity contributes a value point to this chart; used to
+  // scope sensor-triggered page refreshes to the card's own entities.
+  bool uses_entity(const Entity *entity) const {
+    for (const auto &e : this->tile_entities_)
+      if (e.get() == entity) return true;
+    return false;
+  }
 
   void set_color(const uint16_t color) { this->color_ = color; }
   void set_y_axis_description(const std::string &text) {
@@ -184,6 +193,10 @@ public:
 
   // The HMI chart page has a fixed number of bars.
   static constexpr int MAX_TILE_ENTITIES = 24;
+  // The v4.3.3 cardChart page copies the incoming command into a string
+  // variable sized 275 ("strCommand", Max. Text Size 275); a longer command is
+  // truncated by the TFT and parses as garbage, so the whole entityUpd must fit.
+  static constexpr size_t MAX_CHART_COMMAND_BYTES = 275;
 
 protected:
   // rgb565 yellow and the axis labels the upstream backend defaults to, so a

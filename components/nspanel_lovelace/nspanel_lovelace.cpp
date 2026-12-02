@@ -561,7 +561,10 @@ void NSPanelLovelace::process_command(const std::string &message) {
 #endif
 
 void NSPanelLovelace::process_command_(const std::string &message) {
-  ESP_LOGD(TAG, "TFT CMD IN: %s", message.c_str());
+  // The alarm numpad and cardUnlock card send the entered PIN as the last field
+  // of a buttonPress2, so the generic trace must not print it verbatim. The
+  // on_incoming_msg automation trigger below still receives the raw message.
+  ESP_LOGD(TAG, "TFT CMD IN: %s", redact_incoming_pin(message).c_str());
 
   std::vector<std::string> tokens;
   tokens.reserve(5);
@@ -2530,14 +2533,24 @@ void NSPanelLovelace::on_entity_attribute_update_(
       force_current_page_update_ = true;
       return;
     }
-    // PowerCard renders its home_entity_id and ChartCard its tile values
-    // inline (not as tile items), so the item loop above never matches them;
-    // refresh when a sensor updates.
+    // PowerCard renders its home_entity_id and tiles inline (not as tile
+    // items), so the item loop above never matches them; any sensor refresh
+    // keeps the existing PowerCard behaviour.
     else if (entity_type == entity_type::sensor &&
-        (page->is_type(page_type::cardPower) ||
-         page->is_type(page_type::cardChart))) {
+        page->is_type(page_type::cardPower)) {
       force_current_page_update_ = true;
       return;
+    }
+    // ChartCard also renders its values inline, but only its own entities
+    // appear on screen: refresh only when one of them updates.
+    else if (entity_type == entity_type::sensor &&
+        page->is_type(page_type::cardChart)) {
+      auto *chart = static_cast<ChartCard *>(page);
+      auto *updated = this->get_entity_(entity_id);
+      if (updated != nullptr && chart->uses_entity(updated)) {
+        force_current_page_update_ = true;
+        return;
+      }
     }
     
     // todo: implement popup page checks too
