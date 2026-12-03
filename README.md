@@ -107,6 +107,8 @@ The [Build workflow](.github/workflows/build.yaml) compiles four configurations 
 
 - **Screensaver weather slots:** four forecast requests that never receive a reply can stall forecast updates until restart on ESPHome 2026.11.0/2026.11.1. An opt-in restart workaround exists; migration and upgrade-check steps are in [Screensaver weather](docs/screensaver-weather.md).
 - **Timer popup on TFT v4.3.3:** `popupTimer` shows snapshots rather than counting down on screen. Remaining time is computed from `finishes_at`, so a valid ESPHome `time` source is required. The TFT owns the 30-second inactivity timeout because local touches are not reported to ESPHome. The host test checks the payload only; 24-hour on-screen rendering and touch timeout have not been verified on hardware.
+- **Screensaver AM/PM is missing on the first screensaver visit after boot:** the TFT splits the `time_format` payload on `?`, and the part after it is drawn in a separate field. That field is only ever hidden by the TFT, never shown again, so if the screensaver opens before the first `time` update the field stays hidden for that visit. Leaving and re-entering the screensaver restores it until the next reboot or OTA. Fixing it needs an HMI change; the component cannot set that field's visibility.
+- **Spaces before `?` shift the centred clock left:** the TFT centres the whole substring before `?`, trailing spaces included, so a format like `"%I:%M   ?%p"` renders the digits visibly left of centre. Write `"%I:%M?%p"` instead. Use `%-I` for an unpadded hour, which this component expands because the ESP-IDF libc rejects the padding flag.
 
 ## License
 
