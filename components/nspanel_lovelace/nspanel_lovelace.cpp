@@ -1691,7 +1691,8 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     // todo: fetch from config before using default value
     if (timefmt.empty())
       timefmt = this->time_format_;
-    
+    expand_unpadded_hour(timefmt, now.hour);
+
     this->command_buffer_
       .assign("time").append(1, SEPARATOR)
       .append(now.strftime(timefmt));

@@ -58,9 +58,9 @@ inline void replace_all(
   s.swap(buf);
 }
 
-// newlib rejects an active "%-d". Expand only that spelling to the bare day.
-inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
-  if (format.find("%-d") == std::string::npos)
+// newlib rejects unpadded directives; preserve escaped conversions while expanding them.
+inline void expand_unpadded_value(std::string &format, const char *directive, uint8_t value) {
+  if (format.find(directive) == std::string::npos)
     return;
 
   std::string out;
@@ -71,8 +71,8 @@ inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
       out += format[i++];
       continue;
     }
-    if (format.compare(i, 3, "%-d") == 0) {
-      out += std::to_string(day_of_month);
+    if (format.compare(i, 3, directive) == 0) {
+      out += std::to_string(value);
       i += 3;
       continue;
     }
@@ -91,6 +91,14 @@ inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
     i = end;
   }
   format.swap(out);
+}
+
+inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
+  expand_unpadded_value(format, "%-d", day_of_month);
+}
+
+inline void expand_unpadded_hour(std::string &format, uint8_t hour) {
+  expand_unpadded_value(format, "%-I", hour % 12 == 0 ? 12 : hour % 12);
 }
 
 template<typename StringT>
