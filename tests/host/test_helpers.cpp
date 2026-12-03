@@ -220,6 +220,17 @@ static void test_expand_unpadded_day() {
   check(s == "%%%", "expand_unpadded_day: bare percent run");
 }
 
+static void test_expand_unpadded_hour() {
+  for (auto sample : {std::pair<int, const char *>{0, "12"}, {1, "1"}, {12, "12"}, {13, "1"}, {23, "11"}}) {
+    std::string format = "%-I:%M";
+    expand_unpadded_hour(format, sample.first);
+    check(format == std::string(sample.second) + ":%M", "expand_unpadded_hour: 12-hour boundaries");
+  }
+  std::string format = "%%-I %E%-I %%-I %I %-I";
+  expand_unpadded_hour(format, 9);
+  check(format == "%%-I %E%-I %%-I %I 9", "expand_unpadded_hour: escaped and padded formats preserved");
+}
+
 static void test_translate_date_name_pair() {
   std::string s = "Monday Mon";
   translate_date_name_pair(s, "Monday", "Montag", "Mon", "Mo");
@@ -332,6 +343,7 @@ int main() {
   test_value_or_default();
   test_replace_first();
   test_expand_unpadded_day();
+  test_expand_unpadded_hour();
   test_translate_date_name_pair();
   test_convert_python_arr_str();
   test_redact_incoming_pin();
