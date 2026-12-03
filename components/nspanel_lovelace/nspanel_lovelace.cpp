@@ -17,7 +17,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/util.h"
 #include "esphome/core/version.h"
-#include "esphome/components/json/json_util.h"
 
 #include "cards.h"
 #include "card_items.h"
@@ -2760,6 +2759,7 @@ void NSPanelLovelace::apply_weather_forecast(
 ) {
   if (!this->clear_weather_forecast_(slot)) return;
 
+  std::array<WeatherForecastOutputSlot, WEATHER_FORECAST_SLOT_COUNT> slots{};
   bool accepted = false;
   const auto outer = response["response"].as<ArduinoJson::JsonObjectConst>();
   if (!outer.isNull()) {
@@ -2767,27 +2767,11 @@ void NSPanelLovelace::apply_weather_forecast(
       .as<ArduinoJson::JsonObjectConst>();
     const auto forecast = entity["forecast"].as<ArduinoJson::JsonArrayConst>();
     if (!forecast.isNull() && forecast.size() != 0) {
-      // JsonObjectConst is borrowed for this callback only; copy to owned
-      // storage before returning so the renderer can consume it later.
-      // JsonObjectConst is borrowed for this callback only; copy the daily
-      // array into owned storage before returning, then validate and render
-      // from that copy exactly once.
-      this->weather_forecast_json_.clear();
-      serializeJson(forecast, this->weather_forecast_json_);
-      this->weather_forecast_valid_ = !this->weather_forecast_json_.empty();
-      accepted = this->weather_forecast_valid_;
-    }
-  }
-
-  std::array<WeatherForecastOutputSlot, WEATHER_FORECAST_SLOT_COUNT> slots{};
-  if (accepted) {
-    ArduinoJson::JsonDocument doc;
-    if (ArduinoJson::deserializeJson(doc, this->weather_forecast_json_) ||
-        doc.overflowed() || !doc.is<ArduinoJson::JsonArray>()) {
-      accepted = false;
-    } else {
+      // JsonObjectConst is borrowed for this callback only; consume it before
+      // returning. Build slots now and do not retain borrowed JSON.
       std::vector<WeatherForecastSlotData> entries;
-      for (const auto &item : doc.as<ArduinoJson::JsonArray>()) {
+      entries.reserve(forecast.size());
+      for (const auto &item : forecast) {
         WeatherForecastSlotData entry;
         const char *datetime = item["datetime"];
         const char *condition = item["condition"];
@@ -2800,11 +2784,10 @@ void NSPanelLovelace::apply_weather_forecast(
         entries.push_back(std::move(entry));
       }
       build_weather_forecast_slots(entries, this->weather_today_date_key_(), slots);
+      accepted = true;
     }
   }
   if (!accepted) {
-    this->weather_forecast_json_.clear();
-    this->weather_forecast_valid_ = false;
     this->log_weather_forecast_diagnostic_("daily forecast unavailable");
   }
   // A failed/unsupported daily forecast blanks the forecast slots but never
@@ -2816,11 +2799,8 @@ void NSPanelLovelace::handle_weather_forecast_error(
     const std::string &error, uint8_t slot
 ) {
   if (this->clear_weather_forecast_(slot)) {
-    // The forecast the panel was showing has no fresh data: drop the stored
-    // payload and blank the forecast slots only; the current-condition item
-    // keeps its last state and subscriptions.
-    this->weather_forecast_json_.clear();
-    this->weather_forecast_valid_ = false;
+    // The forecast the panel was showing has no fresh data: blank the forecast
+    // slots only; the current-condition item keeps its last state and subscriptions.
     std::array<WeatherForecastOutputSlot, WEATHER_FORECAST_SLOT_COUNT> slots{};
     this->publish_weather_slots_(slots);
   }

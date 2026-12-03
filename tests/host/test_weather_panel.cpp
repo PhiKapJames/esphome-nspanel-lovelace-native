@@ -37,7 +37,6 @@ struct WeatherPanel : Panel {
   using NSPanelLovelace::expire_weather_slots_;
   using NSPanelLovelace::publish_weather_slots_;
   using NSPanelLovelace::on_weather_temperature_update_;
-  using NSPanelLovelace::weather_forecast_json_;
   using NSPanelLovelace::weather_in_flight_;
   using NSPanelLovelace::weather_pending_slot_;
   using NSPanelLovelace::weather_slot_dates_;
@@ -617,6 +616,117 @@ static void test_apply_empty_forecast_blanks_wire() {
         "empty forecast list serializes all four slots blank");
   check(item_value(fields, 0) == "21.5°C", "empty forecast keeps current conditions");
 }
+
+static void test_malformed_forecast_payload_blanks_wire() {
+  WeatherPanel panel;
+  setup_panel(panel);
+  apply_forecast(panel, forecast_json(day_key(0).c_str(), 12.3f, day_key(1).c_str(), 10.1f), 0);
+  display.clear();
+
+  const char *payloads[] = {
+      R"({"response":{"weather.lab":{"forecast":"bad"}}})",
+      R"({"response":{"weather.lab":{}}})",
+      R"({"response":{}})",
+      R"({})",
+  };
+  for (const char *payload : payloads) {
+    host_millis += 30u * 60u * 1000u;
+    panel.loop();  // dispatch a fresh in-flight request
+    const uint8_t slot = panel.weather_pending_slot_;
+    apply_forecast(panel, payload, slot);
+    check(display.size() == 1, "malformed forecast publishes blank slots");
+    if (display.size() != 1) {
+      display.clear();
+      continue;
+    }
+    const auto fields = split_fields(display.back());
+    check(item_blank(fields, 1) && item_blank(fields, 2) &&
+          item_blank(fields, 3) && item_blank(fields, 4),
+          "malformed forecast blanks forecast slots");
+    check(item_value(fields, 0) == "21.5°C", "malformed forecast keeps current conditions");
+    display.clear();
+  }
+}
+
+static void test_mixed_valid_invalid_entries_render_valid_slots() {
+  WeatherPanel panel;
+  setup_panel(panel);
+  const std::string today = day_key(0);
+  const std::string tomorrow = day_key(1);
+  char buffer[768];
+  snprintf(buffer, sizeof(buffer),
+           R"({"response":{"weather.lab":{"forecast":[)"
+           R"({"datetime":"%sT12:00:00Z","temperature":12.3,"condition":"sunny"},)"
+           R"({"datetime":"bad","temperature":9.0,"condition":"cloudy"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":10.1,"condition":"cloudy"}])"
+           R"(}}})",
+           today.c_str(), tomorrow.c_str());
+  apply_forecast(panel, buffer, 0);
+  check(display.size() == 1, "mixed forecast publishes once");
+  if (display.size() != 1) return;
+  const auto fields = split_fields(display.back());
+  check(item_value(fields, 1) == "12.3°C", "valid entry before invalid entry renders");
+  check(item_value(fields, 2) == "10.1°C", "valid entry after invalid entry renders");
+  check(item_blank(fields, 3) && item_blank(fields, 4), "invalid entries do not create slots");
+  check(item_value(fields, 0) == "21.5°C", "mixed forecast keeps current conditions");
+}
+
+static void test_shorter_forecast_replaces_full_forecast() {
+  WeatherPanel panel;
+  setup_panel(panel);
+  char full[1024];
+  snprintf(full, sizeof(full),
+           R"({"response":{"weather.lab":{"forecast":[)"
+           R"({"datetime":"%sT12:00:00Z","temperature":1.0,"condition":"sunny"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":2.0,"condition":"cloudy"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":3.0,"condition":"rainy"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":4.0,"condition":"snowy"}])"
+           R"(}}})",
+           day_key(0).c_str(), day_key(1).c_str(), day_key(2).c_str(), day_key(3).c_str());
+  apply_forecast(panel, full, 0);
+  display.clear();
+
+  host_millis += 30u * 60u * 1000u;
+  panel.loop();  // dispatch a fresh in-flight request
+  const uint8_t slot = panel.weather_pending_slot_;
+  char shorter[512];
+  snprintf(shorter, sizeof(shorter),
+           R"({"response":{"weather.lab":{"forecast":[)"
+           R"({"datetime":"%sT12:00:00Z","temperature":5.0,"condition":"sunny"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":6.0,"condition":"cloudy"}])"
+           R"(}}})",
+           day_key(0).c_str(), day_key(1).c_str());
+  apply_forecast(panel, shorter, slot);
+  check(display.size() == 1, "shorter forecast publishes once");
+  if (display.size() != 1) return;
+  const auto fields = split_fields(display.back());
+  check(item_value(fields, 1) == "5.0°C" && item_value(fields, 2) == "6.0°C",
+        "shorter forecast renders its entries");
+  check(item_blank(fields, 3) && item_blank(fields, 4),
+        "shorter forecast blanks surplus slots");
+  check(item_value(fields, 0) == "21.5°C", "shorter forecast keeps current conditions");
+}
+
+static void test_temperature_precision_and_null_are_handled() {
+  WeatherPanel panel;
+  setup_panel(panel);
+  char buffer[512];
+  snprintf(buffer, sizeof(buffer),
+           R"({"response":{"weather.lab":{"forecast":[)"
+           R"({"datetime":"%sT12:00:00Z","temperature":12.4499998,"condition":"sunny"},)"
+           R"({"datetime":"%sT12:00:00Z","temperature":null,"condition":"cloudy"}])"
+           R"(}}})",
+           day_key(0).c_str(), day_key(1).c_str());
+  apply_forecast(panel, buffer, 0);
+  check(display.size() == 1, "precision/null forecast publishes once");
+  if (display.size() != 1) return;
+  const auto fields = split_fields(display.back());
+  check(item_value(fields, 1) == "12.4°C",
+        "high-precision temperature is formatted with existing one-decimal display");
+  check(item_blank(fields, 2),
+        "null temperature does not render a fabricated zero");
+  check(item_value(fields, 0) == "21.5°C", "precision/null forecast keeps current conditions");
+}
 #endif  // HOST_ARDUINOJSON
 
 }  // namespace
@@ -644,6 +754,10 @@ int main() {
   test_out_of_order_success_cannot_overwrite_newer_data();
   test_fourth_reply_recovers_without_restart();
   test_apply_empty_forecast_blanks_wire();
+  test_malformed_forecast_payload_blanks_wire();
+  test_mixed_valid_invalid_entries_render_valid_slots();
+  test_shorter_forecast_replaces_full_forecast();
+  test_temperature_precision_and_null_are_handled();
 #endif
   printf("\n%s (%d failures)\n", failures ? "FAILED" : "all passed", failures);
   return failures ? 1 : 0;

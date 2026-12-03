@@ -423,8 +423,6 @@ protected:
 #ifdef USE_NSPANEL_TFT_UPLOAD
   bool weather_stall_restart_committed_{false};
 #endif
-  std::string weather_forecast_json_;
-  bool weather_forecast_valid_{false};
   std::string weather_slot_dates_[WEATHER_FORECAST_SLOT_COUNT];
 #endif
   std::string weather_entity_id_;
