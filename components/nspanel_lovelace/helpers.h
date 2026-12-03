@@ -3,6 +3,7 @@
 #include "defines.h"
 #include "esphome/core/defines.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cerrno>
@@ -393,13 +394,42 @@ template<typename StringT = std::string>
 }
 
 template<typename StringT = std::string>
-inline std::array<double, 2> mired_range(const StringT &min_value, const StringT &max_value) {
-  int min = 153, max = 500;
-  int parsed = 0;
-  if (str_to_int(min_value, parsed) && parsed > 0 && parsed <= UINT16_MAX) min = parsed;
-  if (str_to_int(max_value, parsed) && parsed > 0 && parsed <= UINT16_MAX) max = parsed;
-  if (min >= max) return {153, 500};
-  return {static_cast<double>(min), static_cast<double>(max)};
+inline bool color_temp_kelvin_bounds(const StringT &min_value, const StringT &max_value,
+                                     int &min_k, int &max_k) {
+  int min_parsed = 0, max_parsed = 0;
+  if (!str_to_int(min_value, min_parsed) || !str_to_int(max_value, max_parsed)) return false;
+  if (min_parsed <= 0 || max_parsed <= 0 || min_parsed >= max_parsed) return false;
+  min_k = min_parsed;
+  max_k = max_parsed;
+  return true;
+}
+
+template<typename StringT = std::string>
+inline std::string color_temp_kelvin_slider(const StringT &min_value, const StringT &max_value,
+                                            const StringT &kelvin_value) {
+  int min_k = 0, max_k = 0, kelvin = 0;
+  if (!color_temp_kelvin_bounds(min_value, max_value, min_k, max_k)) return "disable";
+  if (!str_to_int(kelvin_value, kelvin)) return "disable";
+  const double clamped = std::clamp(static_cast<double>(kelvin),
+                                    static_cast<double>(min_k),
+                                    static_cast<double>(max_k));
+  // slider 0 = max_k (cool), slider 100 = min_k (warm)
+  const int scaled = static_cast<int>(round(scale_value(clamped,
+      {static_cast<double>(max_k), static_cast<double>(min_k)}, {0.0, 100.0})));
+  return std::to_string(std::clamp(scaled, 0, 100));
+}
+
+template<typename StringT = std::string>
+inline bool slider_to_color_temp_kelvin(const StringT &min_value, const StringT &max_value,
+                                        int slider, int &out_kelvin) {
+  int min_k = 0, max_k = 0;
+  if (!color_temp_kelvin_bounds(min_value, max_value, min_k, max_k)) return false;
+  if (slider < 0 || slider > 100) return false;
+  const double kelvin = scale_value(static_cast<double>(slider), {0.0, 100.0},
+      {static_cast<double>(max_k), static_cast<double>(min_k)});
+  out_kelvin = static_cast<int>(round(std::clamp(kelvin,
+      static_cast<double>(min_k), static_cast<double>(max_k))));
+  return true;
 }
 
 // Return the length of one well-formed UTF-8 scalar, or zero on invalid input.

@@ -116,13 +116,13 @@ void NSPanelLovelace::setup() {
         entity_id, to_string(ha_attr_type::color_mode));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::min_mireds));
+        entity_id, to_string(ha_attr_type::min_color_temp_kelvin));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::max_mireds));
+        entity_id, to_string(ha_attr_type::max_color_temp_kelvin));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::color_temp));
+        entity_id, to_string(ha_attr_type::color_temp_kelvin));
       // need to subscribe to brightness to know if brightness is supported
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_, 
@@ -1056,7 +1056,11 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
   psram_string color_temp = generic_type::disable;
   if (contains_value(supported_modes, ha_attr_color_mode::color_temp)) {
     if (color_mode == ha_attr_color_mode::color_temp) {
-      color_temp = entity->get_attribute(ha_attr_type::color_temp, generic_type::disable);
+      const auto slider = color_temp_kelvin_slider(
+          entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+          entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
+          entity->get_attribute(ha_attr_type::color_temp_kelvin));
+      color_temp = slider == "disable" ? psram_string(generic_type::disable) : psram_string(slider.c_str());
     } else {
       color_temp = entity_state::unknown;
     }
@@ -2110,10 +2114,12 @@ void NSPanelLovelace::process_button_press_(
     if (value.empty()) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    const auto range = mired_range(entity->get_attribute(ha_attr_type::min_mireds),
-                                   entity->get_attribute(ha_attr_type::max_mireds));
     int temp_val = 0;
     if (!str_to_percentage(value, temp_val)) return;
+    int kelvin = 0;
+    if (!slider_to_color_temp_kelvin(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+                                     entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
+                                     temp_val, kelvin)) return;
     
     if (!dispatch_now()) return;
     this->call_ha_service_(
@@ -2121,11 +2127,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::turn_on, 
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        // scale 0-100 from slider to color range of the light
-        {to_string(ha_attr_type::color_temp), std::to_string(
-          static_cast<int>(
-            scale_value(temp_val, {0, 100}, range)
-          ))}
+        {to_string(ha_attr_type::color_temp_kelvin), std::to_string(kelvin)}
       }});
   } else if (button_type == button_type::colorWheel) {
     if (entity_type != entity_type::light) return;
