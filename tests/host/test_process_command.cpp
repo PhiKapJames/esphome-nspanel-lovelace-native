@@ -1213,7 +1213,7 @@ static void test_light_temperature_refresh() {
   display.clear();
   panel.frame("event,pageOpenDetail,popupLight,uuid.refresh");
   check(light_temperature_field() == "disable", "missing bounds disable exact temperature field");
-  auto update = [&](const char *attribute, const char *value) {
+  auto update = [&](const char *attribute, const std::string &value) {
     display.clear();
     panel.on_entity_attribute_update_("light.refresh", attribute, value);
     panel.run_timeout("light.refresh");
@@ -1228,6 +1228,10 @@ static void test_light_temperature_refresh() {
     update("color_temp_kelvin", "3000");
     check(light_temperature_field() == "78", "valid current restores temperature after invalid");
   }
+  update("color_temp_kelvin", std::string("3000\0junk", 9));
+  check(light_temperature_field() == "disable", "embedded NUL current clears cached temperature");
+  update("color_temp_kelvin", "3000");
+  check(light_temperature_field() == "78", "valid current restores temperature after embedded NUL");
   update("color_mode", "rgb");
   check(light_temperature_field() == "unknown", "valid bounds in RGB mode advertise unknown temperature");
   for (const char *mode : {"rgb", "color_temp"}) {
@@ -1271,13 +1275,11 @@ static void test_light_color_temp_kelvin() {
   check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
         calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "6500"}},
         "slider 0 sends max kelvin (cool end)");
-  check(calls.front().data.count("color_temp") == 0, "slider 0 uses no removed color_temp");
   calls.clear();
   panel.frame("event,buttonPress2,uuid.light,colorTempSlider,100");
   check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
         calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "2000"}},
         "slider 100 sends min kelvin (warm end)");
-  check(calls.front().data.count("color_temp") == 0, "slider 100 uses no removed color_temp");
 
   // Different temperature ranges behave correctly.
   Panel panel2;
