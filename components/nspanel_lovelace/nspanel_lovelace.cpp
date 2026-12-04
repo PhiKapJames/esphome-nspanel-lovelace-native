@@ -332,7 +332,7 @@ bool NSPanelLovelace::observe_picker_connection_() {
     if (this->submitted_picker_page_ == this->page_mgr_.current_page()) {
       this->picker_restore_pending_ = this->submitted_picker_page_;
       this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
-      this->picker_restore_timeout_generation_ = this->timeout_generation_;
+      this->picker_restore_timeout_generation_ = this->submitted_picker_timeout_generation_;
     }
     this->submitted_picker_page_ = nullptr;
   }
@@ -935,6 +935,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (input_select) {
       frame.picker_entity = item->get_entity();
       frame.picker_page = page;
+      frame.timeout_generation = this->timeout_generation_;
       frame.lifecycle_generation = this->lifecycle_screensaver_generation_;
       frame.picker_uuid = uuid;
       frame.picker_options = item->is_type(entity_type::light) ? item->get_entity()->get_effects() :
@@ -1570,6 +1571,7 @@ void NSPanelLovelace::process_display_command_queue_() {
     this->submitted_popup_known_ = true;
     this->submitted_picker_entity_ = frame.picker_entity;
     this->submitted_picker_page_ = frame.picker_page;
+    this->submitted_picker_timeout_generation_ = frame.timeout_generation;
     this->submitted_picker_uuid_ = std::move(frame.picker_uuid);
     this->submitted_picker_options_ = std::move(frame.picker_options);
     this->submitted_picker_invalid_ = frame.picker_stale;
@@ -2759,7 +2761,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       if (this->submitted_picker_page_ != nullptr && this->submitted_picker_page_ == this->page_mgr_.current_page()) {
         this->picker_restore_pending_ = this->submitted_picker_page_;
         this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
-        this->picker_restore_timeout_generation_ = this->timeout_generation_;
+        this->picker_restore_timeout_generation_ = this->submitted_picker_timeout_generation_;
         this->submitted_picker_page_ = nullptr;
       }
       const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :

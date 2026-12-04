@@ -316,6 +316,51 @@ int main() {
     for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && p.queued() == 0, "full queue retries exactly one restore in FIFO order");
   }
+  for (bool list_change : {false, true}) for (bool direct_after_detail : {false, true}) for (bool submitted : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.pre_loss_direct");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.pre_loss_direct", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    if (direct_after_detail) p.drain_one();
+    p.set_display_timeout(600);
+    const auto start = std::get<4>(p.state());
+    if (!direct_after_detail) p.drain_one();
+    p.drain_one();
+    if (submitted) p.drain_one();
+    if (list_change) p.on_entity_attribute_update_("select.pre_loss_direct", "options", "['B']");
+    else server.state_subscribed = false;
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::string paint; page->render(paint);
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("entityUpdateDetail2~uuid.choice~~17299~select~unknown~A~"), std::string("timeout~10"), std::string("timeout~0"), std::string("pageType~cardEntities"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && p.queued() == 0, "pre-loss direct timeout preserves exact UART order without default");
+    check(std::get<3>(p.state()) == 600000 && std::get<4>(p.state()) == start, "pre-loss direct timeout retains original deadline");
+  }
+  for (bool list_change : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.old_direct");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->set_sleep_timeout(90);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.old_direct", "options", "['A']");
+    p.set_display_timeout(600); p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    if (list_change) p.on_entity_attribute_update_("select.old_direct", "options", "['B']");
+    else server.state_subscribed = false;
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::string paint; page->render(paint);
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && std::get<3>(p.state()) == 90000, "older direct timeout yields to picker and default restore");
+  }
   for (bool admitted : {false, true}) {
     QueuePanel p;
     auto e = p.create_entity("select.timeout_restore");

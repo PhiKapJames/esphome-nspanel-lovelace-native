@@ -482,6 +482,7 @@ protected:
   bool picker_connection_lost_ = false;
   Entity *submitted_picker_entity_ = nullptr;
   Page *submitted_picker_page_ = nullptr;
+  uint32_t submitted_picker_timeout_generation_ = 0;
   Page *picker_restore_pending_ = nullptr;
   uint32_t picker_restore_checked_revision_ = 0;
   uint32_t picker_restore_timeout_generation_ = 0;
