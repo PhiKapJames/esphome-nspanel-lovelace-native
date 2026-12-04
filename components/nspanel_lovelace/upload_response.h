@@ -39,15 +39,18 @@ inline bool upload_range_number(const std::string &s, size_t &pos, uint32_t &val
   return true;
 }
 
-// expected_end is the requested inclusive end; a response may end earlier only at EOF.
-// expected_total == 0 is valid only for the first request. total is written only on success.
+// The first request has start and expected_total zero and an empty pin; only it may
+// be clipped at EOF. Follow-ups require a known total, a matching strong pin and
+// an exact inclusive end; the caller must cap that end using the pinned total.
+// total is written only on success.
 inline bool validate_upload_response(const UploadResponse &r, uint32_t expected_start, uint32_t expected_end,
                                      uint32_t expected_total, const std::string &pinned_etag, uint32_t &total) {
+  const bool first = expected_total == 0 && expected_start == 0 && pinned_etag.empty();
   if (r.status != 206 || r.content_range_count != 1 || r.length_count != 1 || r.encoding_count > 1 ||
       r.etag_count != 1 || !upload_strong_etag(r.etag) ||
-      (!pinned_etag.empty() && (!upload_strong_etag(pinned_etag) || pinned_etag != r.etag)) ||
+      (!first && (expected_total == 0 || !upload_strong_etag(pinned_etag) || pinned_etag != r.etag)) ||
       (r.encoding_count == 0 ? !r.encoding.empty() : r.encoding != "identity") ||
-      expected_end < expected_start || (expected_total == 0 && expected_start != 0)) return false;
+      expected_end < expected_start) return false;
 
   const auto &s = r.content_range;
   if (s.compare(0, 6, "bytes ") != 0) return false;
@@ -58,7 +61,7 @@ inline bool validate_upload_response(const UploadResponse &r, uint32_t expected_
       !upload_range_number(s, pos, size) || pos != s.size()) return false;
   if (size < 4096 || size > 134217728 || (expected_total != 0 && size != expected_total) ||
       start != expected_start || end < start || end >= size ||
-      end != (expected_end < size ? expected_end : size - 1) || r.length != end - start + 1) return false;
+      end != (first && expected_end >= size ? size - 1 : expected_end) || r.length != end - start + 1) return false;
   total = size;
   return true;
 }

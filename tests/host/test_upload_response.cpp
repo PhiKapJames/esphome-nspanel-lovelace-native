@@ -45,7 +45,23 @@ int main() {
   bad = r; bad.content_range = "bytes 0-4095/4096";
   assert(validate_upload_response(bad, 0, 8191, 0, "", total) && total == 4096);
   bad = r; bad.content_range = "bytes 4096-4999/5000"; bad.length = 904;
-  assert(validate_upload_response(bad, 4096, 8191, 5000, "\"v1\"", total));
-  assert(!validate_upload_response(bad, 4096, 8191, 0, "", total));
+  assert(validate_upload_response(bad, 4096, 4999, 5000, "\"v1\"", total));
+  total = 123;
+  assert(!validate_upload_response(bad, 4096, 8191, 5000, "\"v1\"", total));
+  assert(total == 123);
+  assert(!validate_upload_response(bad, 4096, 4999, 5000, "", total));
+  assert(total == 123);
+  assert(!validate_upload_response(bad, 4096, 4999, 0, "", total));
+  assert(!validate_upload_response(r, 0, 4095, 0, "\"v1\"", total));
+  assert(!validate_upload_response(r, 0, 4095, 5000, "", total));
+  auto missing = bad; missing.content_range_count = 0;
+  assert(!validate_upload_response(missing, 4096, 4999, 5000, "\"v1\"", total));
+  missing = bad; missing.length_count = 0;
+  assert(!validate_upload_response(missing, 4096, 4999, 5000, "\"v1\"", total));
+  missing = bad; missing.etag_count = 0; missing.etag.clear();
+  assert(!validate_upload_response(missing, 4096, 4999, 5000, "\"v1\"", total));
+  missing = r; missing.content_range = "bytes 0-3999/5000"; missing.length = 4000;
+  assert(!validate_upload_response(missing, 0, 4095, 0, "", total));
+  assert(total == 123);
   puts("ok    upload response validation");
 }
