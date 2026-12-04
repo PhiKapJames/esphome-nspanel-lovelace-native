@@ -1175,6 +1175,9 @@ static void test_chart_refresh_scope() {
 }
 
 int main() {
+  api::APIServer server;
+  server.state_subscribed = true;
+  api::global_api_server = &server;
   test_uart_recovery();
   test_service_tile();
   test_long_sleep_timeout();

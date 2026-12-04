@@ -32,7 +32,7 @@ int main() {
   api::APIServer server;
   server.state_subscribed = true;
   api::global_api_server = &server;
-  for (const std::string kind : {"select", "input_select", "media_player"}) {
+  for (const std::string kind : {"select", "input_select", "media_player", "light"}) {
     for (bool pending : {false, true}) {
       QueuePanel p;
       const std::string id = kind + ".loss";
@@ -63,10 +63,28 @@ int main() {
       check(calls.empty(), "observed loss rejects old active or queued picker after identical list");
       p.event("event,pageOpenDetail,popupInSel,uuid.loss");
       p.drain_one(); p.drain_one();
+      if (kind == "light") p.event("event,buttonPress2,uuid.loss,brightnessSlider,42");
       calls.clear();
       p.event("event,buttonPress2,uuid.loss," + mode + ",0");
       check(calls.size() == 1, "fresh identical list and submitted opening rearm picker");
     }
+  }
+  {
+    QueuePanel p;
+    auto light = p.create_entity("light.change");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("change", light));
+    p.on_entity_attribute_update_("light.change", "effect_list", "['Old']");
+    server.state_subscribed = false; p.loop(); server.state_subscribed = true;
+    p.on_entity_attribute_update_("light.change", "effect_list", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.change");
+    p.on_entity_attribute_update_("light.change", "effect_list", "['New']");
+    p.drain_one(); p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.change");
+    calls.clear(); p.event("event,buttonPress2,uuid.change,mode-light,0");
+    check(calls.empty(), "changed effect list cannot rearm via obsolete submitted opening");
+    while (p.queued()) p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.change,mode-light,0");
+    check(calls.size() == 1 && calls[0].data.at("effect") == "New", "changed effect list rearms after fresh submission");
   }
   for (bool media : {false, true}) {
     QueuePanel p;

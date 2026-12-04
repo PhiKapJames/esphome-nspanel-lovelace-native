@@ -323,6 +323,7 @@ void NSPanelLovelace::setup() {
 }
 
 bool NSPanelLovelace::observe_picker_connection_() {
+  // Aggregate subscription status cannot detect an unobserved loss or identify the subscribed client.
   if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
   this->picker_connection_lost_ = true;
   this->fresh_picker_lists_.clear();
@@ -331,7 +332,7 @@ bool NSPanelLovelace::observe_picker_connection_() {
     if (frame.picker_entity != nullptr) frame.picker_stale = true;
   }
   if (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
-      this->button_press_type_ == button_type::modeMediaPlayer) {
+      this->button_press_type_ == button_type::modeMediaPlayer || this->button_press_type_ == button_type::modeLight) {
     this->cancel_timeout("btnpr");
     this->button_press_timeout_set_ = false;
     this->button_press_type_.clear();
@@ -883,17 +884,18 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
       (input_select && (item->is_type(entity_type::light) || item->is_type(entity_type::select) ||
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
-  if (input_select && !item->is_type(entity_type::light) &&
+  if (input_select && (!item->is_type(entity_type::light) || this->picker_connection_lost_) &&
       (!this->observe_picker_connection_() || std::find(this->fresh_picker_lists_.begin(),
           this->fresh_picker_lists_.end(), item->get_entity()) == this->fresh_picker_lists_.end())) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
   if (this->command_queue_.size() >= 2) {
     auto &frame = this->command_queue_[this->command_queue_.size() - (timer ? 1 : 2)];
     frame.popup_transition = true;
-    if (input_select && !item->is_type(entity_type::light)) {
+    if (input_select) {
       frame.picker_entity = item->get_entity();
       frame.picker_uuid = uuid;
-      frame.picker_options = item->get_entity()->get_selection_options();
+      frame.picker_options = item->is_type(entity_type::light) ? item->get_entity()->get_effects() :
+          item->get_entity()->get_selection_options();
     }
   }
   this->lifecycle_screensaver_due_ = false;
@@ -1471,7 +1473,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   if (frame.popup_transition) {
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
-         this->button_press_type_ == button_type::modeMediaPlayer) &&
+         this->button_press_type_ == button_type::modeMediaPlayer || this->button_press_type_ == button_type::modeLight) &&
         (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ ||
          this->button_press_uuid_ == this->submitted_picker_entity_->get_entity_id())) {
       this->cancel_timeout("btnpr");
@@ -1932,6 +1934,11 @@ void NSPanelLovelace::process_button_press_(
   auto entity_type = get_entity_type(internal_id);
   std::string entity_id = internal_id;
   
+  // Until a loss is observed, retain the legacy light picker admission behavior.
+  if (button_type == button_type::modeLight && this->picker_connection_lost_ &&
+      (!this->observe_picker_connection_() || !this->submitted_popup_known_ || this->submitted_picker_invalid_ ||
+       this->submitted_picker_entity_ == nullptr || !this->submitted_picker_entity_->is_type(entity_type::light) ||
+       internal_id != "uuid." + this->submitted_picker_uuid_)) return;
   const bool indexed_press = button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
       button_type == button_type::modeMediaPlayer;
   if (indexed_press && (!this->observe_picker_connection_() ||
@@ -2445,7 +2452,7 @@ void NSPanelLovelace::process_button_press_(
     if (item == nullptr || item->get_entity_id() != entity_id) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    const auto &effects = entity->get_effects();
+    const auto &effects = this->picker_connection_lost_ ? this->submitted_picker_options_ : entity->get_effects();
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
         static_cast<size_t>(index) >= effects.size()) return;
@@ -2584,13 +2591,26 @@ void NSPanelLovelace::on_entity_attribute_update_(
   auto ha_attr = to_ha_attr(attr_name);
   if (ha_attr == ha_attr_type::unknown) return;
 
+  const auto previous_effects = ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light) ?
+      entity->get_effects() : std::vector<std::string>{};
+  if (ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light)) {
+    entity->set_attribute(ha_attr, attr_value);
+    if (this->picker_connection_lost_ && this->observe_picker_connection_() &&
+        std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
+      this->fresh_picker_lists_.push_back(entity);
+    if (previous_effects != entity->get_effects()) {
+      for (auto &frame : this->command_queue_) {
+        if (frame.picker_entity == entity) frame.picker_stale = true;
+      }
+      if (this->submitted_picker_entity_ == entity) this->submitted_picker_invalid_ = true;
+    }
+  }
+
   if (ha_attr == ha_attr_type::effect_list && this->popup_is_input_select_ &&
       !this->popup_page_current_uuid_.empty()) {
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
     if (item != nullptr && item->is_type(entity_type::light) && item->get_entity() == entity) {
-      const auto previous = entity->get_effects();
-      entity->set_attribute(ha_attr, attr_value);
-      if (previous != entity->get_effects()) {
+      if (previous_effects != entity->get_effects()) {
         // The visible labels may no longer match the updated indices.
         this->effect_picker_invalid_ = true;
         if (this->button_press_type_ == button_type::modeLight) {
@@ -2613,7 +2633,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
   const auto previous = indexed_list ? entity->get_selection_options() : std::vector<std::string>{};
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);
-  } else {
+  } else if (ha_attr != ha_attr_type::effect_list || !entity->is_type(entity_type::light)) {
     entity->set_attribute(ha_attr, attr_value);
   }
   if (indexed_list && previous != entity->get_selection_options()) {
