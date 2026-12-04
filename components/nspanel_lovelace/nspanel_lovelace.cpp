@@ -2671,7 +2671,15 @@ void NSPanelLovelace::on_entity_attribute_update_(
       this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
           [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
       if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
-      if (this->submitted_picker_entity_ == entity) this->submitted_picker_invalid_ = true;
+      if (this->submitted_picker_entity_ == entity) {
+        this->submitted_picker_invalid_ = true;
+        if (this->button_press_type_ == button_type::modeLight &&
+            this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_) {
+          this->cancel_timeout("btnpr");
+          this->button_press_timeout_set_ = false;
+          this->button_press_type_.clear();
+        }
+      }
     }
   }
 
@@ -2682,11 +2690,6 @@ void NSPanelLovelace::on_entity_attribute_update_(
       if (previous_effects != entity->get_effects()) {
         // The visible labels may no longer match the updated indices.
         this->effect_picker_invalid_ = true;
-        if (this->button_press_type_ == button_type::modeLight) {
-          this->cancel_timeout("btnpr");
-          this->button_press_timeout_set_ = false;
-          this->button_press_type_.clear();
-        }
         if (!this->lifecycle_screensaver_due_ && this->submitted_picker_entity_ == entity &&
             this->submitted_picker_uuid_ == item->get_uuid())
           this->render_current_page_();

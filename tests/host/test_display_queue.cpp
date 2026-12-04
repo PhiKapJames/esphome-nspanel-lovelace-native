@@ -478,6 +478,27 @@ int main() {
           calls[0].data == Data{{"entity_id", "light.repeat"}, {"effect", "Other"}},
           "connected light repeat survives submitted reopening and dispatches exact effect");
   }
+  {
+    QueuePanel p;
+    auto light = p.create_entity("light.changed_repeat");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("changed_repeat", light));
+    p.on_entity_attribute_update_("light.changed_repeat", "effect_list", "['Old','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.changed_repeat");
+    p.drain_one(); p.drain_one();
+    p.event("event,buttonPress2,uuid.changed_repeat,mode-light,0");
+    p.event("event,buttonPress2,uuid.changed_repeat,mode-light,1");
+    check(p.timeouts.count("btnpr") == 1, "old effect repeat pending before light popup admission");
+    p.event("event,pageOpenDetail,popupLight,uuid.changed_repeat");
+    p.on_entity_attribute_update_("light.changed_repeat", "effect_list", "['New','Changed']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.changed_repeat");
+    while (p.queued()) p.drain_one();
+    calls.clear(); p.run_timeout();
+    check(calls.empty(), "invalidated effect repeat cannot dispatch through fresh submitted picker");
+    calls.clear(); p.event("event,buttonPress2,uuid.changed_repeat,mode-light,1");
+    check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+          calls[0].data == Data{{"entity_id", "light.changed_repeat"}, {"effect", "Changed"}},
+          "fresh effect tap dispatches exact new selection");
+  }
   for (const std::string kind : {"select", "input_select", "media_player", "light"}) {
     for (bool pending : {false, true}) {
       QueuePanel p;
