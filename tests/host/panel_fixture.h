@@ -100,6 +100,7 @@ struct Component {
   std::function<void()> interval;
   std::map<std::string, std::function<void()>> timeouts;
   void set_timeout(const char *name, int, std::function<void()> fn) { timeouts[name] = std::move(fn); }
+  void set_timeout(int, std::function<void()>) {}
   void cancel_timeout(const char *name) { timeouts.erase(name); }
   void set_interval(const char *, int, std::function<void()> fn) { interval = std::move(fn); }
   void cancel_interval(const char *) { interval = {}; }
@@ -139,10 +140,20 @@ bool is_connected() { ++connectivity_checks; return false; }
 }
 #endif
 namespace api {
-struct CustomAPIDevice {};
+struct CustomAPIDevice {
+  template<class... Args> void subscribe_homeassistant_state(Args&&...) {}
+};
 struct APIServer {
   bool state_subscribed = false;
-  template<class... Args> void subscribe_home_assistant_state(Args&&...) {}
+  std::map<std::pair<std::string, std::string>, std::function<void(StringRef)>> subscriptions;
+  void subscribe_home_assistant_state(const std::string &entity, optional<std::string> attribute,
+                                      std::function<void(StringRef)> callback) {
+    subscriptions[{entity, attribute.value_or("")}] = std::move(callback);
+  }
+  void deliver(const std::string &entity, const std::string &attribute, const std::string &value) {
+    auto it = subscriptions.find({entity, attribute});
+    if (it != subscriptions.end()) it->second(value);
+  }
   bool is_connected_with_state_subscription() const { return state_subscribed; }
 };
 APIServer *global_api_server = nullptr;
@@ -202,7 +213,13 @@ using Data = std::map<std::string, std::string>;
 struct Call { std::string action; Data data; Data data_template; };
 static std::vector<Call> calls;
 static std::vector<std::string> display;
+#ifndef HOST_REAL_SETUP
 void NSPanelLovelace::setup() {}
+#else
+void NSPanelLovelace::setup_time_() {}
+void NSPanelLovelace::process_command(const std::string &command) { process_command_(command); }
+void NSPanelLovelace::on_entity_state_update_(const std::string &, StringRef) {}
+#endif
 #ifdef HOST_REAL_PAGES
 #include "host_pages.inc"
 #else

@@ -1,3 +1,5 @@
+#define HOST_REAL_SETUP
+#define TEST_DEVICE_MODE
 #include "panel_fixture.h"
 
 using namespace esphome;
@@ -220,6 +222,39 @@ static void test_popup_selection() {
   display.clear();
   panel.frame("event,pageOpenDetail,popupShutter,uuid.cover");
   check(display.empty() && panel.popup_page_current_uuid_.empty(), "cached item from a different page cannot open popup");
+}
+
+static void test_media_source_subscription_refresh() {
+  api::APIServer server;
+  server.state_subscribed = true;
+  auto *previous_server = api::global_api_server;
+  api::global_api_server = &server;
+  Panel panel;
+  auto entity = panel.create_entity("media_player.test");
+  panel.create_page<EntitiesCard>("page")->add_item(std::make_shared<EntitiesCardEntityItem>("item", entity));
+  panel.setup();
+  server.deliver("media_player.test", "source_list", "['Radio','TV']");
+  server.deliver("media_player.test", "source", "Radio");
+  panel.frame("event,pageOpenDetail,popupInSel,uuid.item");
+  panel.submit_fixture_picker("item", entity.get());
+  display.clear();
+  server.deliver("media_player.test", "source", "TV");
+  panel.run_timeout("media_player.test");
+  check(!display.empty() && display.back().find("~media_player~TV~Radio?TV~") != std::string::npos,
+        "subscribed source refresh preserves exact current label and options");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.item,mode-media_player,0");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "media_player.test"}, {"source", "Radio"}},
+        "source refresh preserves exact dispatch mapping");
+  display.clear();
+  server.deliver("media_player.test", "source", "a");
+  panel.run_timeout("media_player.test");
+  display.clear();
+  server.deliver("media_player.test", "source", std::string("a\0b", 3));
+  panel.run_timeout("media_player.test");
+  check(!display.empty() && display.back().find("~media_player~a_b~Radio?TV~") != std::string::npos,
+        "embedded NUL source update refreshes full sanitized label");
+  api::global_api_server = previous_server;
 }
 
 static void test_light_effect_popup() {
@@ -1189,6 +1224,7 @@ int main() {
   test_wire();
   test_button_validation();
   test_popup_selection();
+  test_media_source_subscription_refresh();
   test_light_effect_popup();
   test_effect_utf8();
   test_cover_popup();

@@ -253,6 +253,9 @@ void NSPanelLovelace::setup() {
           &NSPanelLovelace::on_entity_attribute_update_, 
           entity_id, to_string(ha_attr_type::shuffle));
       this->subscribe_homeassistant_state_attr(
+          &NSPanelLovelace::on_entity_attribute_update_,
+          entity_id, to_string(ha_attr_type::source));
+      this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_, 
           entity_id, to_string(ha_attr_type::source_list));
     }
@@ -1411,7 +1414,10 @@ void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item)
     if (!options.empty()) options += '?';
     options.append(label(value));
   }
-  if (item->is_type(entity_type::media_player)) state = item->get_attribute(ha_attr_type::source).c_str();
+  if (item->is_type(entity_type::media_player)) {
+    const auto &source = item->get_attribute(ha_attr_type::source);
+    state.assign(source.data(), source.size());
+  }
   state = label(state);
 
   this->command_buffer_

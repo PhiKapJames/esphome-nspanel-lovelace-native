@@ -291,7 +291,7 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     this->notify_attribute_change(attr, slot);
     return;
   }
-  if (slot == value.c_str()) return;
+  if (slot.size() == value.size() && std::equal(slot.begin(), slot.end(), value.begin())) return;
 
   if (attr == ha_attr_type::brightness) {
     int brightness_val = 0;

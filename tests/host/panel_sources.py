@@ -31,6 +31,8 @@ start = source.rindex('\nvoid NSPanelLovelace::call_ha_service_', 0, source.inde
 source = source[:start] + source[source.index('\n}', start) + 2:]
 pattern = r'^([^\n]*\bNSPanelLovelace::(?:' + '|'.join(methods) + r')\([^\n]*\n.*?^})'
 extracted = re.findall(pattern, source, re.M | re.S)
+setup = re.search(r'^void NSPanelLovelace::setup\(\) \{.*?^}', source, re.M | re.S)
+extracted.append('#ifdef HOST_REAL_SETUP\n' + setup.group(0) + '\n#endif')
 # Exercise actual TFT admission, but stop before hardware/network transfer.
 upload = (component / 'nspanel_lovelace_upload_idf.cpp').read_text()
 upload_start = upload.index('bool NSPanelLovelace::upload_tft(')
