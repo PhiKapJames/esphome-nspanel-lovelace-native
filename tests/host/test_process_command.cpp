@@ -234,6 +234,7 @@ static void test_light_effect_popup() {
   check(!display.empty() && display.front().find("entityUpdateDetail~uuid.light~") == 0, "light detail opens first");
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("entityUpdateDetail2~uuid.light~") == 0 &&
         display.front().find("~Pulse?Rainbow~") != std::string::npos, "effect button opens light options");
   calls.clear();
@@ -275,6 +276,7 @@ static void test_light_effect_popup() {
 
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("~Pulse?Sparkle~") != std::string::npos, "reopened picker shows new options");
   panel.frame("event,buttonPress2,uuid.light,mode-light,1");
   check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "light.test"}, {"effect", "Sparkle"}},

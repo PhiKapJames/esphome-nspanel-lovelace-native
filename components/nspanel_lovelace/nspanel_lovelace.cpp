@@ -721,6 +721,10 @@ void NSPanelLovelace::process_command_(const std::string &message) {
 }
 
 void NSPanelLovelace::retry_lifecycle_screensaver_() {
+  if (std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this](const DisplayCommand &frame) {
+        return frame.popup_transition && frame.picker_entity != nullptr && !frame.picker_stale &&
+            frame.lifecycle_generation == this->lifecycle_screensaver_generation_;
+      })) return;
   if (this->lifecycle_screensaver_checked_revision_ == this->display_queue_revision_) return;
   this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_;
   auto page = this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false);
@@ -2679,7 +2683,8 @@ void NSPanelLovelace::on_entity_attribute_update_(
           this->button_press_timeout_set_ = false;
           this->button_press_type_.clear();
         }
-        this->render_current_page_();
+        if (this->submitted_picker_entity_ == entity && this->submitted_picker_uuid_ == item->get_uuid())
+          this->render_current_page_();
       }
       return;
     }

@@ -273,6 +273,13 @@ struct Panel : NSPanelLovelace {
     if (!pending.empty()) pending.mapped()();
     loop();
   }
+#ifndef HOST_REAL_QUEUE
+  void submit_fixture_picker(const std::string &uuid, Entity *entity) {
+    submitted_picker_entity_ = entity;
+    submitted_picker_uuid_ = uuid;
+    submitted_popup_known_ = true;
+  }
+#endif
   auto debounce_state() const {
     return std::make_tuple(button_press_timeout_set_, button_press_uuid_, button_press_type_, button_press_value_,
                            timeouts.count("btnpr"));
