@@ -699,6 +699,10 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
     commands.push_back(rendered);
   }
   if (!this->admit_display_batch_(commands)) return false;
+  if (page != this->page_mgr_.current_page()) {
+    ++this->screensaver_notification_generation_;
+    this->cancel_timeout("screensaver_notify");
+  }
   this->retire_sleep_commands_();
   this->page_mgr_.find_page(page->get_uuid(), true);
   if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
@@ -1447,18 +1451,28 @@ void NSPanelLovelace::notify_on_screensaver(
   auto page = this->page_mgr_.current_page();
   if (!page || !page->is_type(page_type::screensaver)) return;
   
-  this->send_display_command(
+  if (!this->send_display_command(
     std::string("notify").append(1,SEPARATOR)
       .append(heading).append(1, SEPARATOR)
-      .append(message));
-  
+      .append(message))) return;
+
+  const auto generation = ++this->screensaver_notification_generation_;
+  this->cancel_timeout("screensaver_notify");
   if (timeout_ms > 0) {
-    // hide the notification after a period of time
-    this->set_timeout(timeout_ms, [this]() {
-      auto page = this->page_mgr_.current_page();
-      if (!page || !page->is_type(page_type::screensaver)) return;
-      force_current_page_update_ = true;
-      this->render_page_(render_page_option::screensaver_page);
+    this->set_timeout("screensaver_notify", timeout_ms, [this, generation]() {
+      this->dismiss_screensaver_notification_(generation, 0);
+    });
+  }
+}
+
+void NSPanelLovelace::dismiss_screensaver_notification_(uint32_t generation, uint8_t attempts) {
+  if (generation != this->screensaver_notification_generation_) return;
+  auto page = this->page_mgr_.current_page();
+  if (!page || !page->is_type(page_type::screensaver)) return;
+  if (this->render_page_batch_(page)) return;
+  if (attempts < 32) {
+    this->set_timeout("screensaver_notify", 100, [this, generation, attempts]() {
+      this->dismiss_screensaver_notification_(generation, attempts + 1);
     });
   }
 }

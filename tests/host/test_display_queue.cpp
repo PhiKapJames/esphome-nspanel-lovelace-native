@@ -29,6 +29,68 @@ struct QueuePanel : Panel {
 
 int main() {
   {
+    QueuePanel n;
+    n.create_page<Screensaver>("screen");
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.notify_on_screensaver("rejected", "message", 100);
+    check(n.timeouts.empty(), "rejected notification does not arm dismissal");
+    for (int i = 0; i < 32; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(n.tx == wire && n.queued() == 0, "rejected notification emits only existing frames");
+  }
+  {
+    QueuePanel n;
+    auto screen = n.create_page<Screensaver>("screen");
+    n.notify_on_screensaver("old", "message", 100);
+    for (int i = 0; i < 31; ++i) n.send_display_command("filler");
+    auto fire = [&]() { auto it = n.timeouts.begin(); if (it != n.timeouts.end()) { auto fn = it->second; n.timeouts.erase(it); fn(); } };
+    fire();
+    check(n.queued() == 32 && n.timeouts.size() == 1, "full queue defers dismissal with one retry");
+    for (int i = 0; i < 3; ++i) { host_millis += 100; n.loop(); }
+    fire();
+    std::string paint; screen->render(paint);
+    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (const std::string &s : {std::string("notify~old~message")}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string &s : {std::string("pageType~screensaver"), std::string("timeout~20"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(n.tx == wire && n.queued() == 0, "deferred dismissal emits ordered framed redraw");
+  }
+  {
+    QueuePanel n;
+    n.create_page<Screensaver>("screen");
+    n.notify_on_screensaver("bounded", "message", 100);
+    for (int i = 0; i < 31; ++i) n.send_display_command("filler");
+    for (int i = 0; i < 40 && !n.timeouts.empty(); ++i) {
+      auto it = n.timeouts.begin(); auto fn = it->second; n.timeouts.erase(it); fn();
+    }
+    check(n.timeouts.empty() && n.queued() == 32, "dismissal retries stop at bounded limit without queue growth");
+  }
+  {
+    QueuePanel n;
+    n.create_page<Screensaver>("screen");
+    n.create_page<EntitiesCard>("other", "Other", 0);
+    n.notify_on_screensaver("old", "message", 100);
+    auto stale = n.timeouts.begin()->second;
+    n.notify_on_screensaver("new", "message", 0);
+    stale();
+    for (int i = 0; i < 3; ++i) { host_millis += 100; n.loop(); }
+    auto a = Panel::encode("notify~old~message"); auto b = Panel::encode("notify~new~message");
+    a.insert(a.end(), b.begin(), b.end());
+    check(n.tx == a && n.queued() == 0, "stale dismissal cannot redraw newer notification");
+    n.notify_on_screensaver("exit", "message", 100);
+    auto exit_timer = n.timeouts.begin()->second;
+    n.go("other");
+    auto before = n.queued_payloads();
+    exit_timer();
+    check(n.queued_payloads() == before, "dismissal after page exit queues no redraw");
+    for (int i = 0; i < 8; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> expected = a;
+    for (auto &s : before) { auto f = Panel::encode(s); expected.insert(expected.end(), f.begin(), f.end()); }
+    check(n.tx == expected, "page exit emits only queued framed commands");
+  }
+  {
     QueuePanel clock_panel;
     esphome::time::RealTimeClock clock;
     clock.current = ESPTime::from_epoch_utc(1735732800); // 2025-01-01 12:00 UTC
@@ -60,6 +122,8 @@ int main() {
       std::string date_format = "%Y-%m-%d";
       std::string time_format = "%-I:%M?%p";
       latest.update_datetime(datetime_mode::both, date_format.c_str(), time_format.c_str());
+      std::fill(date_format.begin(), date_format.end(), 'x');
+      std::fill(time_format.begin(), time_format.end(), 'x');
     }
     clock.current = ESPTime::from_epoch_utc(1735732860);
     host_millis += 100; latest.loop(); latest.tick();
@@ -94,6 +158,8 @@ int main() {
     QueuePanel invalid_startup;
     esphome::time::RealTimeClock clock;
     invalid_startup.clock_setup(clock);
+    invalid_startup.interval();
+    check(invalid_startup.queued() == 0 && invalid_startup.tx.empty(), "invalid RTC interval before startup queues nothing");
     invalid_startup.create_page<EntitiesCard>("p");
     invalid_startup.create_page<Screensaver>("screen");
     invalid_startup.bookmark(render_page_option::screensaver_page, 1);

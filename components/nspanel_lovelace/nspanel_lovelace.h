@@ -342,6 +342,7 @@ protected:
   void render_page_(render_page_option d);
   void render_current_page_();
   bool render_page_batch_(Page *page);
+  void dismiss_screensaver_notification_(uint32_t generation, uint8_t attempts);
   void render_item_update_();
   void render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,
@@ -454,6 +455,7 @@ protected:
   bool popup_is_input_select_ = false;
   bool effect_picker_invalid_ = false;
   bool force_current_page_update_ = false;
+  uint32_t screensaver_notification_generation_ = 0;
   bool global_vertical_ui_{false};
   std::vector<std::shared_ptr<Entity>> entities_;
   std::vector<std::shared_ptr<StatefulPageItem>> stateful_page_items_;
