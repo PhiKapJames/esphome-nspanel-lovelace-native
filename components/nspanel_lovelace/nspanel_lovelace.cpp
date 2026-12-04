@@ -1982,6 +1982,7 @@ void NSPanelLovelace::process_button_press_(
     if (internal_id == this->button_press_uuid_ && button_type == this->button_press_type_) {
       this->button_press_value_ = value;
       if (!this->button_press_timeout_set_) {
+        if (button_type == button_type::modeLight) this->pending_effect_entity_ = this->submitted_picker_entity_;
         this->set_timeout("btnpr", 200, [this]() {
           this->button_press_timeout_set_ = false;
           this->process_button_press_(this->button_press_uuid_, this->button_press_type_,
@@ -2671,14 +2672,12 @@ void NSPanelLovelace::on_entity_attribute_update_(
       this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
           [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
       if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
-      if (this->submitted_picker_entity_ == entity) {
-        this->submitted_picker_invalid_ = true;
-        if (this->button_press_type_ == button_type::modeLight &&
-            this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_) {
-          this->cancel_timeout("btnpr");
-          this->button_press_timeout_set_ = false;
-          this->button_press_type_.clear();
-        }
+      if (this->submitted_picker_entity_ == entity) this->submitted_picker_invalid_ = true;
+      if (this->button_press_type_ == button_type::modeLight && this->pending_effect_entity_ == entity) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+        this->pending_effect_entity_ = nullptr;
       }
     }
   }

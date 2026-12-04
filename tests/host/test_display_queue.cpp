@@ -471,6 +471,9 @@ int main() {
     calls.clear(); p.event("event,buttonPress2,uuid.repeat,mode-light,0");
     p.event("event,buttonPress2,uuid.repeat,mode-light,1");
     check(p.timeouts.count("btnpr") == 1, "connected light repeat scheduled before reopening");
+    p.create_entity("light.unrelated");
+    p.on_entity_attribute_update_("light.unrelated", "effect_list", "['Different']");
+    check(p.timeouts.count("btnpr") == 1, "unrelated effect list change preserves pending repeat");
     p.event("event,pageOpenDetail,popupInSel,uuid.repeat");
     p.drain_one(); p.drain_one();
     calls.clear(); p.run_timeout();
@@ -478,7 +481,7 @@ int main() {
           calls[0].data == Data{{"entity_id", "light.repeat"}, {"effect", "Other"}},
           "connected light repeat survives submitted reopening and dispatches exact effect");
   }
-  {
+  for (bool submit_light : {false, true}) {
     QueuePanel p;
     auto light = p.create_entity("light.changed_repeat");
     p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("changed_repeat", light));
@@ -489,6 +492,7 @@ int main() {
     p.event("event,buttonPress2,uuid.changed_repeat,mode-light,1");
     check(p.timeouts.count("btnpr") == 1, "old effect repeat pending before light popup admission");
     p.event("event,pageOpenDetail,popupLight,uuid.changed_repeat");
+    if (submit_light) { p.drain_one(); p.drain_one(); }
     p.on_entity_attribute_update_("light.changed_repeat", "effect_list", "['New','Changed']");
     p.event("event,pageOpenDetail,popupInSel,uuid.changed_repeat");
     while (p.queued()) p.drain_one();
