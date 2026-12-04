@@ -56,7 +56,11 @@ int main() {
     clock.current = ESPTime::from_epoch_utc(1735732800);
     latest.clock_setup(clock);
     for (int i = 0; i < 32; ++i) latest.send_display_command("filler");
-    latest.update_datetime(datetime_mode::both, "%Y-%m-%d", "%-I:%M?%p");
+    {
+      std::string date_format = "%Y-%m-%d";
+      std::string time_format = "%-I:%M?%p";
+      latest.update_datetime(datetime_mode::both, date_format.c_str(), time_format.c_str());
+    }
     clock.current = ESPTime::from_epoch_utc(1735732860);
     host_millis += 100; latest.loop(); latest.tick();
     host_millis += 100; latest.loop(); latest.tick();
@@ -65,6 +69,42 @@ int main() {
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
     for (const std::string s : {"date~2025-01-01", "time~12:01?PM"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(latest.tx == wire, "public formats retry latest time without stale or duplicate frames");
+  }
+  {
+    QueuePanel superseded;
+    esphome::time::RealTimeClock clock;
+    clock.current = ESPTime::from_epoch_utc(1735732800);
+    superseded.clock_setup(clock);
+    for (int i = 0; i < 32; ++i) superseded.send_display_command("filler");
+    {
+      std::string date_format = "%Y-%m-%d";
+      std::string time_format = "%H:%M custom";
+      superseded.update_datetime(datetime_mode::both, date_format.c_str(), time_format.c_str());
+    }
+    clock.current = ESPTime::from_epoch_utc(1735732860);
+    clock.sync();
+    for (int i = 0; i < 36; ++i) { host_millis += 100; superseded.loop(); superseded.interval(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Wednesday, 01. January 2025", "time~12:01"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(superseded.tx == wire && superseded.queued() == 0,
+          "sync supersedes rejected scoped custom formats");
+  }
+  {
+    QueuePanel invalid_startup;
+    esphome::time::RealTimeClock clock;
+    invalid_startup.clock_setup(clock);
+    invalid_startup.create_page<EntitiesCard>("p");
+    invalid_startup.create_page<Screensaver>("screen");
+    invalid_startup.bookmark(render_page_option::screensaver_page, 1);
+    for (int i = 0; i < 32; ++i) invalid_startup.send_display_command("filler");
+    invalid_startup.event("event,startup,433,eu");
+    for (int i = 0; i < 36; ++i) { host_millis += 100; invalid_startup.loop(); invalid_startup.interval(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Thursday, 01. January 1970", "time~00:00"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(invalid_startup.tx == wire && invalid_startup.queued() == 0,
+          "invalid RTC retries startup fallback once without periodic traffic");
   }
   {
     QueuePanel startup_clock;

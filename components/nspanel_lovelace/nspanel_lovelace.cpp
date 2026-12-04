@@ -1715,23 +1715,23 @@ void NSPanelLovelace::setup_time_() {
 }
 
 void NSPanelLovelace::check_time_() {
-  if (!this->time_id_.has_value() ||
-      !this->time_id_.value()->now().is_valid())
+  if (!this->time_id_.has_value())
     return;
 
   // todo: only check if the current page is screensaver?
   ESPTime now = this->time_id_.value()->now();
+  const bool valid = now.is_valid();
   // Retry each rejected frame independently, preserving date-before-time order.
   if (this->date_pending_) {
     auto format = this->pending_date_format_;
     this->update_datetime(datetime_mode::date, format.c_str());
-  } else if (now.hour != this->date_hour_) {
+  } else if (valid && now.hour != this->date_hour_) {
     this->update_datetime(datetime_mode::date);
   }
   if (this->time_pending_) {
     auto format = this->pending_time_format_;
     this->update_datetime(datetime_mode::time, "", format.c_str());
-  } else if (now.hour != this->now_hour_ || now.minute != this->now_minute_) {
+  } else if (valid && (now.hour != this->now_hour_ || now.minute != this->now_minute_)) {
     this->update_datetime(datetime_mode::time);
   }
 }
