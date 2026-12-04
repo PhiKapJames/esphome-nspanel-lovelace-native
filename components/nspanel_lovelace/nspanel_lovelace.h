@@ -357,7 +357,7 @@ protected:
   void render_cover_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(Entity *entity, const std::string &uuid = "");
-  void render_input_select_detail_update_(StatefulPageItem *item);
+  void render_input_select_detail_update_(StatefulPageItem *item, bool opening);
   void render_fan_detail_update_(StatefulPageItem *item);
 
 #ifdef USE_TIME
@@ -448,6 +448,7 @@ protected:
     std::string picker_uuid{};
     std::vector<std::string> picker_options;
     bool picker_stale = false;
+    bool picker_refresh = false;
     bool picker_timeout = false;
     uint32_t timeout_generation = 0;
     uint32_t lifecycle_generation = 0;

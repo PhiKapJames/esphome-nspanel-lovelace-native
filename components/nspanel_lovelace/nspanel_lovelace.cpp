@@ -961,12 +961,22 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
 
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
   if (item == nullptr) return false;
+  if (!opening && input_select) {
+    for (auto it = this->command_queue_.rbegin(); it != this->command_queue_.rend(); ++it) {
+      if (!it->popup_transition) continue;
+      if (it->picker_entity == item->get_entity() && it->picker_uuid == item->get_uuid()) {
+        it->picker_refresh = true;
+        return true;
+      }
+      break;
+    }
+  }
   if (!opening && input_select && this->submitted_picker_invalid_ &&
       this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid())
     return false;
 
   if (input_select) {
-    this->render_input_select_detail_update_(item);
+    this->render_input_select_detail_update_(item, opening);
   } else if (item->is_type(entity_type::light)) {
     this->render_light_detail_update_(item);
   } else if (item->is_type(entity_type::timer)) {
@@ -1395,7 +1405,7 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
 }
 
 // entityUpdateDetail2~{entity_id}~~{icon_color}~{ha_type}~{state}~{options}~
-void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item) {
+void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item, bool opening) {
   if(item == nullptr) return;
 
   const auto label = [](const std::string &value) {
@@ -1412,7 +1422,10 @@ void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item)
   };
   auto state = item->get_state();
   psram_string options;
-  const auto &values = item->is_type(entity_type::light) ? item->get_entity()->get_effects() : item->get_entity()->get_selection_options();
+  const bool submitted = !opening && this->submitted_popup_known_ && !this->submitted_picker_invalid_ &&
+      this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid();
+  const auto &values = submitted ? this->submitted_picker_options_ :
+      (item->is_type(entity_type::light) ? item->get_entity()->get_effects() : item->get_entity()->get_selection_options());
   for (const auto &value : values) {
     if (!options.empty()) options += '?';
     options.append(label(value));
@@ -1564,6 +1577,13 @@ void NSPanelLovelace::process_display_command_queue_() {
 
   this->command_buffer_.clear();
   this->command_last_sent_ = millis();
+  if (frame.popup_transition && frame.picker_refresh && !frame.picker_stale &&
+      this->popup_is_input_select_ && this->popup_page_current_uuid_ == this->submitted_picker_uuid_ &&
+      this->page_mgr_.current_page() == this->submitted_picker_page_ &&
+      std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
+                   [](const DisplayCommand &queued) { return queued.popup_transition; })) {
+    this->render_popup_page_update_(this->get_current_page_item_(this->submitted_picker_uuid_), false, true);
+  }
 }
 
 bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned, bool unlock_clear) {
@@ -1620,6 +1640,7 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
     ESP_LOGW(TAG, "Display batch rejected: queue full");
     return false;
   }
+  for (auto &frame : this->command_queue_) frame.picker_refresh = false;
   for (auto it = this->command_queue_.begin(); it != this->command_queue_.end();) {
     if (retire_unlock_clear && it->unlock_clear) it = this->command_queue_.erase(it);
     else if (victims && it->optional) { it = this->command_queue_.erase(it); --victims; }
@@ -1671,8 +1692,10 @@ void NSPanelLovelace::dismiss_screensaver_notification_() {
 bool NSPanelLovelace::send_display_command(const std::string &command) {
   this->command_buffer_.assign(command);
   const bool admitted = this->send_buffered_command_();
-  if (admitted && command.rfind("pageType~", 0) == 0 && !this->command_queue_.empty())
+  if (admitted && command.rfind("pageType~", 0) == 0 && !this->command_queue_.empty()) {
+    for (auto &frame : this->command_queue_) frame.picker_refresh = false;
     this->command_queue_.back().popup_transition = true;
+  }
   return admitted;
 }
 

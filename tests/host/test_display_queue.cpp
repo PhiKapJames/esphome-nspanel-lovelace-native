@@ -36,6 +36,67 @@ int main() {
   api::global_api_server = &server;
   {
     QueuePanel p;
+    auto entity = p.create_entity("select.deferred");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.deferred", "options", "['One','Two']");
+    p.on_entity_attribute_update_("select.deferred", "state", "One");
+    p.run_timeout("select.deferred");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    for (int i = 0; i < 30; ++i) p.send_display_command("fill" + std::to_string(i));
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.on_entity_attribute_update_("select.deferred", "state", "Two");
+    p.run_timeout("select.deferred");
+    p.on_entity_attribute_update_("select.deferred", "state", "Latest");
+    p.run_timeout("select.deferred");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 30; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const auto &s : {std::string("entityUpdateDetail2~uuid.choice~~17299~select~One~One?Two~"), std::string("timeout~10"), std::string("entityUpdateDetail2~uuid.choice~~17299~select~Latest~One?Two~")}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire, "saturated queued opening coalesces latest value after opening and timeout");
+    calls.clear(); p.event("event,buttonPress2,uuid.choice,mode-select,1");
+    check(calls.size() == 1 && calls[0].action == "select.select_option" && calls[0].data == Data{{"entity_id", "select.deferred"}, {"option", "Two"}}, "deferred refresh preserves exact selection action");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.empty_deferred");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("empty", e));
+    p.on_entity_attribute_update_("select.empty_deferred", "options", "[]");
+    p.send_display_command("ahead");
+    p.event("event,pageOpenDetail,popupInSel,uuid.empty");
+    p.on_entity_attribute_update_("select.empty_deferred", "state", "Latest");
+    p.run_timeout("select.empty_deferred");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("ahead"), std::string("entityUpdateDetail2~uuid.empty~~17299~select~unknown~~"), std::string("timeout~10"), std::string("entityUpdateDetail2~uuid.empty~~17299~select~Latest~~")}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire, "deferred refresh retains empty submitted options");
+  }
+  for (bool same : {false, true}) {
+    QueuePanel p;
+    auto a = p.create_entity("select.supersede_a");
+    auto b = p.create_entity("select.supersede_b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.supersede_a", "options", "['A']");
+    p.on_entity_attribute_update_("select.supersede_b", "options", "['B']");
+    p.send_display_command("ahead");
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    p.on_entity_attribute_update_("select.supersede_a", "state", "Updated");
+    p.run_timeout("select.supersede_a");
+    p.event(same ? "event,pageOpenDetail,popupInSel,uuid.a" : "event,pageOpenDetail,popupInSel,uuid.b");
+    auto expected = p.queued_payloads();
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, "superseded opening drops deferred refresh including same-tile reopen");
+  }
+  {
+    QueuePanel p;
     auto entity = p.create_entity("select.ownership");
     auto page = p.create_page<EntitiesCard>("p", "Page", 0);
     page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
@@ -158,6 +219,12 @@ int main() {
     std::vector<uint8_t> wire;
     for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && std::get<1>(p.state()) == "new", "newer unrelated picker survives old list invalidation");
+    p.tx.clear();
+    p.on_entity_attribute_update_("select.new_pending", "state", "Updated");
+    p.run_timeout("select.new_pending");
+    while (p.queued()) p.drain_one();
+    check(p.tx == Panel::encode("entityUpdateDetail2~uuid.new~~17299~select~Updated~New~"),
+          "newer unrelated picker refreshes after opening");
   }
   {
     QueuePanel p;
@@ -168,7 +235,9 @@ int main() {
     p.event("event,pageOpenDetail,popupInSel,uuid.choice");
     p.notify();
     auto queued = p.queued_payloads();
-    std::vector<std::string> notification(queued.begin() + 2, queued.end());
+    const std::vector<std::string> notification{"pageType~popupNotify", "entityUpdateDetail~~~65535~~65535~~65535~alarm~65535~0"};
+    check(queued.size() == 4 && queued[2] == notification[0] && queued[3] == notification[1],
+          "notification retains exact two payloads");
     p.on_entity_attribute_update_("select.unsent_notify", "options", "['New']");
     p.run_timeout("select.unsent_notify");
     for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
