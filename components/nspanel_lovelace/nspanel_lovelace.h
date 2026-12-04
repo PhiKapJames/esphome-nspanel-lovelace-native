@@ -343,6 +343,7 @@ protected:
   void render_current_page_();
   bool render_page_batch_(Page *page);
   void dismiss_screensaver_notification_();
+  void retry_lifecycle_screensaver_();
   void render_item_update_();
   void render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,
@@ -461,6 +462,8 @@ protected:
   bool force_current_page_update_ = false;
   uint32_t screensaver_notification_generation_ = 0;
   bool screensaver_dismissal_due_ = false;
+  bool lifecycle_screensaver_due_ = false;
+  uint32_t lifecycle_screensaver_checked_revision_ = 0;
   uint32_t display_queue_revision_ = 0;
   uint32_t screensaver_dismissal_checked_revision_ = 0;
   bool global_vertical_ui_{false};

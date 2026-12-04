@@ -404,6 +404,7 @@ void NSPanelLovelace::loop() {
     }
   }
 
+  if (this->lifecycle_screensaver_due_) this->retry_lifecycle_screensaver_();
   if (this->screensaver_dismissal_due_) this->dismiss_screensaver_notification_();
 
   // Throttle command processing to avoid flooding the display with commands
@@ -633,7 +634,9 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     this->esp_sleep_handoff_pending_ = false;
     this->esp_sleep_cancel_pending_ = false;
     //std::string page = tokens.at(2);
-    this->render_page_(render_page_option::screensaver_page);
+    this->lifecycle_screensaver_due_ = true;
+    this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
+    this->retry_lifecycle_screensaver_();
   } else if (tokens.at(1) == action_type::startup) {
     if (tokens.size() == 4 && !tokens[3].empty()) {
       int ver = 0;
@@ -650,7 +653,9 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     }
     // restore dimmode state
     this->set_display_dim();
-    this->render_page_(render_page_option::screensaver_page);
+    this->lifecycle_screensaver_due_ = true;
+    this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
+    this->retry_lifecycle_screensaver_();
 #ifdef USE_TIME
     // If the TFT is reset then the time needs reconfiguring
     if (this->time_configured_) {
@@ -660,6 +665,17 @@ void NSPanelLovelace::process_command_(const std::string &message) {
   }
 
   this->incoming_msg_callback_.call(message);
+}
+
+void NSPanelLovelace::retry_lifecycle_screensaver_() {
+  if (this->lifecycle_screensaver_checked_revision_ == this->display_queue_revision_) return;
+  this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_;
+  auto page = this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false);
+  if (!page) {
+    this->lifecycle_screensaver_due_ = false;
+    return;
+  }
+  if (this->render_page_batch_(page)) this->lifecycle_screensaver_due_ = false;
 }
 
 void NSPanelLovelace::render_page_(const std::string &uuid) {
@@ -715,6 +731,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   }
   const bool departing = page != this->page_mgr_.current_page();
   if (!this->admit_display_batch_(commands, departing)) return false;
+  this->lifecycle_screensaver_due_ = false;
   if (departing) {
     this->unlock_clear_pending_ = false;
     ++this->screensaver_notification_generation_;
@@ -786,6 +803,7 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     .append(std::to_string(timeout));
 
   if (this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_})) {
+    this->lifecycle_screensaver_due_ = false;
     this->direct_timeout_pending_ = false;
   }
   this->command_buffer_.clear();
@@ -812,6 +830,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
     this->command_buffer_.clear();
     if (!admitted) return;
+    this->lifecycle_screensaver_due_ = false;
     this->retire_sleep_commands_();
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
@@ -836,6 +855,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
+  this->lifecycle_screensaver_due_ = false;
   this->retire_sleep_commands_();
   this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;

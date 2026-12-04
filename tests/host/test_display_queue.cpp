@@ -218,10 +218,10 @@ int main() {
     for (int i = 0; i < 32; ++i) n.send_display_command("filler");
     n.event("event,startup,433,eu");
     n.set_display_dim(25, 75);
-    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    for (int i = 0; i < 40; ++i) { host_millis += 100; n.loop(); }
     std::vector<uint8_t> wire;
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
-    auto frame = Panel::encode("dimmode~25~75~6371~~0"); wire.insert(wire.end(), frame.begin(), frame.end());
+    for (const std::string s : {"dimmode~25~75~6371~~0", "pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(n.tx == wire && n.queued() == 0, "new dim supersedes rejected startup restore");
   }
   {
@@ -424,10 +424,10 @@ int main() {
     invalid_startup.bookmark(render_page_option::screensaver_page, 1);
     for (int i = 0; i < 32; ++i) invalid_startup.send_display_command("filler");
     invalid_startup.event("event,startup,433,eu");
-    for (int i = 0; i < 36; ++i) { host_millis += 100; invalid_startup.loop(); invalid_startup.interval(); }
+    for (int i = 0; i < 40; ++i) { host_millis += 100; invalid_startup.loop(); invalid_startup.interval(); }
     std::vector<uint8_t> wire;
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
-    for (const std::string s : {"date~Thursday, 01. January 1970", "time~00:00", "dimmode~50~100~6371~~0"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Thursday, 01. January 1970", "time~00:00", "dimmode~50~100~6371~~0", "pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(invalid_startup.tx == wire && invalid_startup.queued() == 0,
           "invalid RTC retries startup fallback once without periodic traffic");
   }
@@ -598,6 +598,31 @@ int main() {
   host_millis += 100;
   startup.loop();
   check(!startup.force() && startup.queued() == 31, "rejected startup does not schedule old popup refresh");
+  for (int i = 0; i < 40; ++i) { host_millis += 100; startup.loop(); }
+  std::vector<uint8_t> startup_wire;
+  for (const auto &s : startup_queue) { auto f = Panel::encode(s); startup_wire.insert(startup_wire.end(), f.begin(), f.end()); }
+  for (const std::string s : {"dimmode~50~100~6371~~0", "pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); startup_wire.insert(startup_wire.end(), f.begin(), f.end()); }
+  check(startup.tx == startup_wire && startup.queued() == 0, "saturated startup retries one complete screensaver batch in FIFO order");
+  for (bool accept : {false, true}) {
+    QueuePanel p;
+    p.create_page<EntitiesCard>("origin", "Origin", 0);
+    auto next = p.create_page<EntitiesCard>("next", "Next", 0);
+    p.create_page<Screensaver>("screen")->set_sleep_timeout(0);
+    p.bookmark(render_page_option::screensaver_page, 2);
+    for (int i = 0; i < 32; ++i) p.send_display_command("old" + std::to_string(i));
+    p.event("event,sleepReached,cardGrid");
+    if (accept) for (int i = 0; i < 3; ++i) p.drain_one();
+    p.go("next");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("old" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; next->render(paint);
+    for (const auto &s : (accept ? std::vector<std::string>{"pageType~cardEntities", "timeout~0", paint} :
+                                  std::vector<std::string>{"pageType~screensaver", "timeout~0", "weatherUpdate"})) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && p.queued() == 0, accept ? "accepted navigation supersedes lifecycle retry" : "rejected navigation preserves lifecycle retry");
+  }
   QueuePanel picker;
   auto light = picker.create_entity("light.test");
   picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
@@ -709,8 +734,8 @@ int main() {
     for (int i = 0; i < 36; ++i) { host_millis += 100; rx.loop(); }
     std::vector<uint8_t> expected_wire;
     for (int i = 0; i < count; ++i) { auto f = Panel::encode("old" + std::to_string(i)); expected_wire.insert(expected_wire.end(), f.begin(), f.end()); }
-    if (count == 0) for (const std::string s : {"pageType~screensaver", "timeout~0", "weatherUpdate"}) { auto f = Panel::encode(s); expected_wire.insert(expected_wire.end(), f.begin(), f.end()); }
-    check(rx.tx == expected_wire, count ? "rejected screensaver emits no stale timeout" : "sleepReached emits only screensaver timeout");
+    for (const std::string s : {"pageType~screensaver", "timeout~0", "weatherUpdate"}) { auto f = Panel::encode(s); expected_wire.insert(expected_wire.end(), f.begin(), f.end()); }
+    check(rx.tx == expected_wire, "sleepReached admits exactly one screensaver batch after retained work");
   }
   for (bool sleep_first : {false, true}) {
     QueuePanel mixed; mixed.create_page<EntitiesCard>("p", "Page", 0); mixed.pending_cancel();
