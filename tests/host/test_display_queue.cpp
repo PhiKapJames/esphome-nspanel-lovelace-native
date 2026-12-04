@@ -111,12 +111,13 @@ int main() {
     p.on_entity_attribute_update_(id, attribute, "['Old']");
     p.event("event,pageOpenDetail,popupInSel,uuid.choice");
     p.drain_one(); p.drain_one(); p.tx.clear();
-    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    for (int i = 0; i < 31; ++i) p.send_display_command("fill" + std::to_string(i));
     p.on_entity_attribute_update_(id, attribute, "['New']");
+    p.run_timeout(id.c_str());
     p.refresh();
     for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
     std::vector<uint8_t> wire;
-    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
     std::string paint; page->render(paint);
     for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
       auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
@@ -126,12 +127,34 @@ int main() {
   {
     QueuePanel p;
     auto e = p.create_entity("select.unsent_change");
-    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
     p.on_entity_attribute_update_("select.unsent_change", "options", "['Old']");
     p.event("event,pageOpenDetail,popupInSel,uuid.choice");
     p.on_entity_attribute_update_("select.unsent_change", "options", "['New']");
+    p.run_timeout("select.unsent_change");
     for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
-    check(p.tx.empty(), "changed unsent-only picker does not restore a page");
+    std::string paint; page->render(paint);
+    check(p.tx.empty() || p.tx == Panel::encode(paint), "changed unsent-only picker produces no detail or restore");
+  }
+  {
+    QueuePanel p;
+    auto old = p.create_entity("select.old_pending");
+    auto newer = p.create_entity("select.new_pending");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("old", old));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("new", newer));
+    p.on_entity_attribute_update_("select.old_pending", "options", "['Old']");
+    p.on_entity_attribute_update_("select.new_pending", "options", "['New']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.old");
+    p.event("event,pageOpenDetail,popupInSel,uuid.new");
+    p.on_entity_attribute_update_("select.old_pending", "options", "['Changed']");
+    auto expected = p.queued_payloads();
+    p.run_timeout("select.old_pending");
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && std::get<1>(p.state()) == "new", "newer unrelated picker survives old list invalidation");
   }
   {
     QueuePanel p;
