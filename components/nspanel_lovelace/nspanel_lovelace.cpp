@@ -608,13 +608,13 @@ void NSPanelLovelace::process_command_(const std::string &message) {
       this->render_popup_page_(tokens[2], tokens[3]);
     }
   } else if (tokens.at(1) == action_type::sleepReached) {
-    this->esp_sleep_timeout_ms_ = 0;
-    this->esp_sleep_handoff_pending_ = false;
+    if (!this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false)) {
+      this->esp_sleep_timeout_ms_ = 0;
+      this->esp_sleep_handoff_pending_ = false;
+    }
     //std::string page = tokens.at(2);
     this->render_page_(render_page_option::screensaver_page);
   } else if (tokens.at(1) == action_type::startup) {
-    this->esp_sleep_timeout_ms_ = 0;
-    this->esp_sleep_handoff_pending_ = false;
     if (tokens.size() == 4 && !tokens[3].empty()) {
       int ver = 0;
       if (str_to_int(tokens[2], ver) && ver >= 0 && ver <= UINT16_MAX) {
@@ -644,100 +644,66 @@ void NSPanelLovelace::process_command_(const std::string &message) {
 }
 
 void NSPanelLovelace::render_page_(const std::string &uuid) {
-  auto current_page = this->page_mgr_.current_page();
-  if (!current_page) {
-    ESP_LOGW(TAG, "Render page: no current page");
-    return;
-  }
-  auto page = this->page_mgr_.find_page(uuid, true);
-  if (!page) {
-    ESP_LOGW(TAG, "Render page: uuid not found %s", uuid.c_str());
-    return;
-  }
-  else if (current_page == page && !this->force_current_page_update_) return;
-  this->force_current_page_update_ = false;
-  this->render_current_page_();
+  auto page = this->page_mgr_.find_page(uuid, false);
+  if (!page || (page == this->page_mgr_.current_page() && !this->force_current_page_update_)) return;
+  this->render_page_batch_(page);
 }
 
 void NSPanelLovelace::render_page_(render_page_option d) {
-  if (this->page_mgr_.pages_empty()) {
-    ESP_LOGW(TAG, "Render page: no pages");
-    return;
-  }
-
-  auto current_page = this->page_mgr_.current_page();
-  // if (!current_page && d != render_page_option::default_page) {
-  //   current_page = this->page_mgr_
-  //     .find_bookmarked_page((uint8_t)render_page_option::default_page, true);
-  // }
-  Page* page = nullptr;
-  switch (d)
-  {
+  auto current = this->page_mgr_.current_page();
+  if (!current) return;
+  Page *page = nullptr;
+  switch (d) {
   case render_page_option::screensaver_page:
-    if (current_page && current_page->is_type(page_type::screensaver)) {
-      page = current_page;
-      break;
-    }
-    page = this->page_mgr_
-      .find_bookmarked_page((uint8_t)render_page_option::screensaver_page, true);
-    if (!page) break;
-    if (!this->screensaver_) this->screensaver_ = static_cast<Screensaver*>(page);
-    this->force_current_page_update_ = true;
+    page = current->is_type(page_type::screensaver) ? current :
+      this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false);
     break;
   case render_page_option::default_page:
-    page = this->page_mgr_
-      .find_bookmarked_page((uint8_t)render_page_option::default_page, true);
-    if (!page) page = this->page_mgr_.get_page(0);
+    page = this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::default_page, false);
+    if (!page) page = this->page_mgr_.find_page(size_t(0), false);
     break;
   case render_page_option::next:
-    page = this->page_mgr_.next_page();
+    page = this->page_mgr_.cycle_page(cycle_mode::forward, false);
     break;
   case render_page_option::prev:
-    page = this->page_mgr_.previous_page();
+    page = this->page_mgr_.cycle_page(cycle_mode::backward, false);
     break;
   default:
-    ESP_LOGW(TAG, "Render page: invalid render option");
     return;
   }
-  
-  if (!page || !current_page) {
-    ESP_LOGW(TAG, "Render page: no page found %u,%u", !!page, !!current_page);
-  }
-
-  ESP_LOGD(TAG, "Render page: UUID curr='%s',new='%s' force=%u",
-    current_page ? current_page->get_uuid().c_str() : "null",
-    page ? page->get_uuid().c_str() : "null",
-    this->force_current_page_update_);
-
-  if (!current_page || !page) return;
-  if (current_page == page && !this->force_current_page_update_) {
-    return;
-  }
-  this->force_current_page_update_ = false;
-  this->render_current_page_();
+  if (!page || (page == current && !this->force_current_page_update_ && d != render_page_option::screensaver_page)) return;
+  this->render_page_batch_(page);
 }
 
 void NSPanelLovelace::render_current_page_() {
-  if (this->page_mgr_.pages_empty()) {
-    ESP_LOGW(TAG, "Render current page: no pages");
-    return;
-  }
-  auto page = this->page_mgr_.current_page();
-  if (!page) {
-    // this->render_page_(render_page_option::screensaver_page);
-    return;
-  }
+  this->render_page_batch_(this->page_mgr_.current_page());
+}
 
-  this->command_buffer_.assign("pageType")
-      .append(1, SEPARATOR)
-      .append(page->get_render_type_str());
-  this->send_buffered_command_();
+bool NSPanelLovelace::render_page_batch_(Page *page) {
+  if (!page) return false;
+  std::vector<std::string> commands;
+  commands.emplace_back(std::string("pageType").append(1, SEPARATOR).append(page->get_render_type_str()));
+  const uint16_t timeout = page->get_sleep_timeout();
+  commands.emplace_back(std::string("timeout").append(1, SEPARATOR)
+      .append(esphome::to_string(timeout > 65 ? 0 : timeout)));
+  std::string rendered;
+  page->render(rendered);
+  commands.push_back(rendered);
+  auto *screensaver = page->is_type(page_type::screensaver) ? static_cast<Screensaver *>(page) : nullptr;
+  if (screensaver && screensaver->should_render_status_update()) {
+    screensaver->render_status_update(rendered);
+    commands.push_back(rendered);
+  }
+  if (!this->admit_display_batch_(commands)) return false;
+  this->page_mgr_.find_page(page->get_uuid(), true);
+  if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
-
-  this->set_display_timeout(page->get_sleep_timeout());
-  
-  this->render_item_update_(page, false);
+  this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_timeout_ms_ = timeout > 65 ? static_cast<uint32_t>(timeout) * 1000U : 0;
+  if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
+  this->force_current_page_update_ = false;
+  return true;
 }
 
 void NSPanelLovelace::render_item_update_() {
@@ -1147,9 +1113,7 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
   }
 #endif
   if (!render) {
-    this->popup_is_input_select_ = false;
     this->command_buffer_.clear();
-    this->popup_page_current_uuid_.clear();
     this->render_current_page_();
     return false;
   }
@@ -1437,6 +1401,25 @@ bool NSPanelLovelace::send_buffered_command_(bool optional) {
   }
   this->command_queue_.push_back({this->command_buffer_, optional});
   this->command_buffer_.clear();
+  return true;
+}
+
+bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) {
+  constexpr size_t MAX_QUEUE = 32;
+  if (commands.size() > MAX_QUEUE) return false;
+  size_t victims = commands.size() > MAX_QUEUE - this->command_queue_.size() ?
+      commands.size() - (MAX_QUEUE - this->command_queue_.size()) : 0;
+  size_t available = 0;
+  for (const auto &command : this->command_queue_) if (command.optional) ++available;
+  if (victims > available) {
+    ESP_LOGW(TAG, "Display batch rejected: queue full");
+    return false;
+  }
+  for (auto it = this->command_queue_.begin(); it != this->command_queue_.end() && victims;) {
+    if (it->optional) { it = this->command_queue_.erase(it); --victims; }
+    else ++it;
+  }
+  for (const auto &command : commands) this->command_queue_.push_back({command, false});
   return true;
 }
 
@@ -2457,8 +2440,6 @@ void NSPanelLovelace::on_entity_attribute_update_(
           this->button_press_timeout_set_ = false;
           this->button_press_type_.clear();
         }
-        this->popup_page_current_uuid_.clear();
-        this->popup_is_input_select_ = false;
         this->render_current_page_();
       }
       return;

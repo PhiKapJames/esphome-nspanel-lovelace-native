@@ -37,7 +37,7 @@ public:
   // Find the first non-hidden page adjacent to the current page.
   // cycle_mode::none will choose the current page if possible.
   // Combine cycle_mode::none with cycle_mode::backward to cycle backward instead of forward.
-  Page* cycle_page(cycle_mode::Flag mode);
+  Page* cycle_page(cycle_mode::Flag mode, bool update_current_index = true);
   Page* next_page();
   Page* previous_page();
   

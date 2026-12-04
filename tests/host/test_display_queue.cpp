@@ -1,4 +1,5 @@
 #define HOST_REAL_QUEUE
+#define HOST_REAL_PAGES
 #include "panel_fixture.h"
 
 using namespace esphome;
@@ -7,6 +8,13 @@ using namespace esphome::nspanel_lovelace;
 struct QueuePanel : Panel {
   size_t queued() const { return command_queue_.size(); }
   bool optional(const std::string &value) { command_buffer_ = value; return send_buffered_command_(true); }
+  void go(const std::string &uuid) { render_page_(uuid); }
+  auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_); }
+  void set_marker() { popup_page_current_uuid_ = "old"; popup_is_input_select_ = true; esp_sleep_timeout_ms_ = 90000; esp_sleep_start_ms_ = 21; esp_sleep_handoff_pending_ = true; }
+  void go(render_page_option option) { render_page_(option); }
+  void redraw() { render_current_page_(); }
+  void bookmark(render_page_option option, size_t index) { page_mgr_.bookmark_page((uint8_t) option, index); }
+  std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
 };
 
 int main() {
@@ -50,5 +58,99 @@ int main() {
   for (int i = 0; i < 32; ++i) { host_millis += 100; s.loop(); }
   auto status = Panel::encode("statusUpdate~keep");
   check(std::search(s.tx.begin(), s.tx.end(), status.begin(), status.end()) != s.tx.end(), "optional weather cannot evict status");
+  QueuePanel page;
+  page.create_page<EntitiesCard>("origin", "Origin", 0);
+  page.create_page<EntitiesCard>("dest", "Destination", 120);
+  page.set_marker();
+  auto before = page.state();
+  for (int i = 0; i < 30; ++i) page.send_display_command("old" + std::to_string(i));
+  page.go("dest");
+  check(page.state() == before, "one-slot-short page transition leaves state unchanged");
+  check(page.queued() == 30, "rejected page transition does not enqueue a partial batch");
+  QueuePanel exact;
+  exact.create_page<EntitiesCard>("origin", "Origin", 0);
+  auto dest = exact.create_page<EntitiesCard>("dest", "Destination", 120);
+  exact.set_marker();
+  for (int i = 0; i < 29; ++i) exact.send_display_command("old" + std::to_string(i));
+  exact.go("dest");
+  std::string paint;
+  dest->render(paint);
+  auto values = exact.queued_payloads();
+  check(values.size() == 32 && values[29] == "pageType~cardEntities" && values[30] == "timeout~0" && values[31] == paint,
+        "exact fit admits page sequence in wire order");
+  check(std::get<0>(exact.state()) == 1 && std::get<1>(exact.state()).empty() && std::get<3>(exact.state()) == 120000,
+        "exact fit commits page, popup and sleep state");
+  QueuePanel victims;
+  victims.create_page<EntitiesCard>("origin", "Origin", 0);
+  victims.create_page<EntitiesCard>("dest", "Destination", 10);
+  victims.set_marker();
+  for (int i = 0; i < 30; ++i) victims.send_display_command("keep" + std::to_string(i));
+  victims.optional("optional-one");
+  victims.optional("optional-two");
+  auto prior = victims.queued_payloads();
+  auto old_state = victims.state();
+  victims.go("dest");
+  check(victims.queued_payloads() == prior && victims.state() == old_state, "too few optional victims leaves queue and state unchanged");
+  QueuePanel retained;
+  retained.create_page<EntitiesCard>("origin", "Origin", 0);
+  retained.create_page<EntitiesCard>("dest", "Destination", 10);
+  retained.optional("remove-a");
+  retained.send_display_command("keep-a");
+  retained.optional("remove-b");
+  for (int i = 0; i < 28; ++i) retained.send_display_command("keep" + std::to_string(i));
+  retained.go("dest");
+  values = retained.queued_payloads();
+  check(values.size() == 32 && values[0] == "keep-a" && values[1] == "keep0" && values[29] == "pageType~cardEntities", "victims removed without reordering retained frames");
+  QueuePanel screen;
+  screen.create_page<EntitiesCard>("origin", "Origin", 0);
+  auto saver = screen.create_page<Screensaver>("screen");
+  auto sensor = std::make_shared<Entity>("sensor.status");
+  saver->set_icon_left(std::make_shared<StatusIconItem>("status", sensor));
+  screen.bookmark(render_page_option::screensaver_page, 1);
+  for (int i = 0; i < 28; ++i) screen.send_display_command("old" + std::to_string(i));
+  screen.go(render_page_option::screensaver_page);
+  values = screen.queued_payloads();
+  check(values.size() == 32 && values[28] == "pageType~screensaver" && values[30] == "weatherUpdate" && values[31].find("statusUpdate~") == 0,
+        "screensaver status joins required batch");
+  std::vector<uint8_t> wire;
+  for (const auto &value : values) { auto frame = Panel::encode(value); wire.insert(wire.end(), frame.begin(), frame.end()); }
+  for (int i = 0; i < 32; ++i) { host_millis += 100; screen.loop(); }
+  check(screen.tx == wire, "screensaver batch drains with retained FIFO and UART framing");
+  QueuePanel routes;
+  routes.create_page<EntitiesCard>("origin", "Origin", 0);
+  auto hidden = routes.create_page<EntitiesCard>("hidden", "Hidden", 0);
+  hidden->set_hidden(true);
+  routes.create_page<EntitiesCard>("third", "Third", 0);
+  routes.bookmark(render_page_option::default_page, 0);
+  routes.go(render_page_option::next);
+  check(std::get<0>(routes.state()) == 2, "next skips hidden destination");
+  routes.go(render_page_option::prev);
+  check(std::get<0>(routes.state()) == 0, "previous skips hidden destination");
+  routes.go("hidden");
+  check(std::get<0>(routes.state()) == 1, "UUID navigation admits hidden destination");
+  routes.go(render_page_option::default_page);
+  check(std::get<0>(routes.state()) == 0, "default destination is admitted");
+  auto size_before_redraw = routes.queued();
+  routes.redraw();
+  check(routes.queued() == size_before_redraw + 3, "redraw admits a complete page batch");
+  QueuePanel screen_reject;
+  screen_reject.create_page<EntitiesCard>("origin", "Origin", 0);
+  auto full_saver = screen_reject.create_page<Screensaver>("screen");
+  full_saver->set_icon_left(std::make_shared<StatusIconItem>("status", sensor));
+  screen_reject.bookmark(render_page_option::screensaver_page, 1);
+  screen_reject.set_marker();
+  for (int i = 0; i < 29; ++i) screen_reject.send_display_command("old" + std::to_string(i));
+  auto screen_before = screen_reject.state();
+  auto screen_queue = screen_reject.queued_payloads();
+  screen_reject.go(render_page_option::screensaver_page);
+  check(screen_reject.state() == screen_before && screen_reject.queued_payloads() == screen_queue, "screensaver status requires fourth slot before state commit");
+  QueuePanel redraw_reject;
+  redraw_reject.create_page<EntitiesCard>("origin", "Origin", 0);
+  redraw_reject.set_marker();
+  for (int i = 0; i < 30; ++i) redraw_reject.send_display_command("old" + std::to_string(i));
+  auto redraw_state = redraw_reject.state();
+  auto redraw_queue = redraw_reject.queued_payloads();
+  redraw_reject.redraw();
+  check(redraw_reject.state() == redraw_state && redraw_reject.queued_payloads() == redraw_queue, "rejected redraw preserves state and queue");
   return failures ? 1 : 0;
 }

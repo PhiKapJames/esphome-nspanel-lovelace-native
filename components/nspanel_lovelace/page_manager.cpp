@@ -30,7 +30,7 @@ Page* PageManager::current_page() {
   return pages_[current_index_].get();
 }
 
-Page* PageManager::cycle_page(cycle_mode::Flag mode) {
+Page* PageManager::cycle_page(cycle_mode::Flag mode, bool update_current_index) {
   if (pages_.empty()) return nullptr;
 
   size_t original_index = current_index_;
@@ -40,8 +40,8 @@ Page* PageManager::cycle_page(cycle_mode::Flag mode) {
         (mode & cycle_mode::backward ? pages_.size() - i : i))
       % pages_.size();
     if (!pages_[index]->is_hidden()) {
-      current_index_ = index;
-      return pages_[current_index_].get();
+      if (update_current_index) current_index_ = index;
+      return pages_[index].get();
     }
   }
   return pages_[original_index].get();

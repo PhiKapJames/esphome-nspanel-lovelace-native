@@ -23,8 +23,9 @@ methods += '''send_weather_update_command_ on_weather_state_update_ on_weather_t
  publish_weather_slots_ expire_weather_slots_ init_weather_forecast_slots'''.split()
 if len(sys.argv) > 3 and sys.argv[3] == 'yes':
     methods.append('apply_weather_forecast')
-# Keep the typed navigation overload stubbed; exercise UUID lookup and page switching.
-methods.append(r'render_page_(?=\(const std::string &)')
+# Queue tests use the actual renderers; other fixtures retain their existing stubs.
+if len(sys.argv) < 5 or sys.argv[4] != 'real-pages':
+    methods.append(r'render_page_(?=\(const std::string &)')
 # Leave the last call_ha_service_ overload (the native API boundary) to the fixture.
 start = source.rindex('\nvoid NSPanelLovelace::call_ha_service_', 0, source.index('  api::HomeassistantActionRequest resp;'))
 source = source[:start] + source[source.index('\n}', start) + 2:]
@@ -42,10 +43,14 @@ constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', sourc
 if constants:
     extracted.insert(0, constants.group(1))
 (out / 'host_panel.inc').write_text('\n\n'.join(extracted))
+page_pattern = r'^([^\n]*\bNSPanelLovelace::(?:render_page_|render_page_batch_|render_current_page_|render_item_update_)\([^\n]*\n.*?^})'
+page_methods = re.findall(page_pattern, source, re.M | re.S)
+(out / 'host_pages.inc').write_text('\n\n'.join(page_methods))
 queue = re.search(r'void NSPanelLovelace::process_display_command_queue_\(\).*?^}', source, re.M | re.S)
 buffered = re.search(r'bool NSPanelLovelace::send_buffered_command_\(.*?^}', source, re.M | re.S)
 send = re.search(r'bool NSPanelLovelace::send_display_command\(.*?^}', source, re.M | re.S)
-(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + send.group(0))
+batch = re.search(r'bool NSPanelLovelace::admit_display_batch_\(.*?^}', source, re.M | re.S)
+(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + batch.group(0) + '\n' + send.group(0))
 
 # Extract the production daily-forecast slot logic verbatim so the host test
 # compiles the same code the firmware uses, not a copied parser.

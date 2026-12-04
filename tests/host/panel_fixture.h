@@ -200,12 +200,17 @@ struct Call { std::string action; Data data; Data data_template; };
 static std::vector<Call> calls;
 static std::vector<std::string> display;
 void NSPanelLovelace::setup() {}
+#ifdef HOST_REAL_PAGES
+#include "host_pages.inc"
+#else
+bool NSPanelLovelace::render_page_batch_(Page *page) { if (!page) return false; page_mgr_.find_page(page->get_uuid(), true); display.emplace_back("current page"); return true; }
 void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
 void NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); }
+void NSPanelLovelace::render_page_(render_page_option) {}
+void NSPanelLovelace::render_current_page_() { popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); }
+#endif
 void NSPanelLovelace::dump_config() {}
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}
-void NSPanelLovelace::render_page_(render_page_option) {}
-void NSPanelLovelace::render_current_page_() { display.emplace_back("current page"); }
 void NSPanelLovelace::render_popup_notify_page_(const std::string &, const std::string &,
     const std::string &, uint16_t, const std::string &, const std::string &) {}
 void NSPanelLovelace::render_climate_detail_update_(Entity *, const std::string &) {}

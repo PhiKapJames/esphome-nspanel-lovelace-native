@@ -327,6 +327,7 @@ protected:
   const std::string *try_replace_uuid_with_entity_id_(const std::string &internal_id);
   void process_command_(const std::string &message);
   bool send_buffered_command_(bool optional = false);
+  bool admit_display_batch_(const std::vector<std::string> &commands);
   void process_display_command_queue_();
   void process_button_press_(const std::string &entity_id,
     const std::string &button_type,
@@ -339,6 +340,7 @@ protected:
   void render_page_(const std::string &uuid);
   void render_page_(render_page_option d);
   void render_current_page_();
+  bool render_page_batch_(Page *page);
   void render_item_update_();
   void render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,

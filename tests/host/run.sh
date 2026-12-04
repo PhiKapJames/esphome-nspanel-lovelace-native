@@ -21,7 +21,9 @@ for test in test_helpers test_display_dim test_process_command test_weather_fore
     want_json=yes
     json_flags="-DHOST_ARDUINOJSON -I${ARDUINOJSON_DIR}"
   fi
-  python3 "$here/panel_sources.py" "$component" "$out" "$want_json"
+  pages=stub-pages
+  if [ "$test" = test_display_queue ]; then pages=real-pages; fi
+  python3 "$here/panel_sources.py" "$component" "$out" "$want_json" "$pages"
   set --
   if [ "$test" = test_display_dim ] || [ "$test" = test_process_command ] || [ "$test" = test_weather_panel ] || [ "$test" = test_display_queue ]; then
     for file in config entity page_item_base page_base page_items pages card_base card_items cards page_manager page_item_visitor; do
