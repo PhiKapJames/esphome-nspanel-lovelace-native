@@ -623,6 +623,40 @@ int main() {
     }
     check(p.tx == wire && p.queued() == 0, accept ? "accepted navigation supersedes lifecycle retry" : "rejected navigation preserves lifecycle retry");
   }
+  for (const auto &scenario : {std::make_pair("select.test", "mode-select"), std::make_pair("input_select.test", "mode-input_select"), std::make_pair("media_player.test", "mode-media_player")}) {
+    QueuePanel p;
+    auto entity = p.create_entity(scenario.first);
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    const char *attr = std::string(scenario.first).find("media_player") == 0 ? "source_list" : "options";
+    p.on_entity_attribute_update_(scenario.first, attr, "['Old','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.drain_one(); p.drain_one();
+    const std::string tap = std::string("event,buttonPress2,uuid.choice,") + scenario.second + ",";
+    calls.clear(); p.event(tap + "0"); p.event(tap + "1");
+    while (p.queued() < 32) p.send_display_command("fill");
+    p.on_entity_attribute_update_(scenario.first, attr, "['New','Changed']");
+    calls.clear(); p.run_timeout(); p.event(tap + "0");
+    check(calls.empty(), "changed indexed picker ignores stale and deferred taps at saturation");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.event(tap + "0"); check(calls.empty(), "rejected opening cannot rearm indexed picker");
+    for (int i = 0; i < 32; ++i) p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.event(tap + "0"); check(calls.empty(), "queued opening cannot rearm indexed picker before UART");
+    p.on_entity_attribute_update_(scenario.first, attr, "['Newest','Changed']");
+    p.drain_one(); p.event(tap + "0");
+    check(calls.empty(), "obsolete queued opening cannot rearm indexed picker");
+    p.drain_one();
+    auto light = p.create_entity("light.other");
+    p.page_mgr_.current_page()->add_item(std::make_shared<EntitiesCardEntityItem>("other", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.other");
+    p.drain_one(); p.drain_one(); p.event(tap + "0");
+    check(calls.empty(), "another popup cannot rearm indexed picker");
+    p.event("event,buttonPress2,uuid.other,brightnessSlider,42");
+    check(calls.size() == 1, "unrelated action still dispatches with indexed picker invalid");
+    calls.clear(); p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.drain_one(); p.event(tap + "0");
+    check(calls.size() == 1, "transmitted fresh opening rearms indexed picker");
+  }
   QueuePanel picker;
   auto light = picker.create_entity("light.test");
   picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));

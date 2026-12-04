@@ -748,6 +748,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   this->retire_sleep_commands_();
   this->page_mgr_.find_page(page->get_uuid(), true);
   if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
+  ++this->indexed_picker_open_;
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
   this->esp_sleep_handoff_pending_ = false;
@@ -839,6 +840,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (!admitted) return;
     this->lifecycle_screensaver_due_ = false;
     this->retire_sleep_commands_();
+    ++this->indexed_picker_open_;
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
     this->esp_sleep_handoff_pending_ = false;
@@ -862,6 +864,11 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
+  ++this->indexed_picker_open_;
+  if (input_select && !item->is_type(entity_type::light) && this->command_queue_.size() >= 2 &&
+      item->get_entity_id() == this->indexed_picker_invalid_entity_) {
+    this->command_queue_[this->command_queue_.size() - 2].picker_open = this->indexed_picker_open_;
+  }
   this->lifecycle_screensaver_due_ = false;
   this->retire_sleep_commands_();
   this->effect_picker_invalid_ = false;
@@ -1419,6 +1426,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   if (this->is_updating_) return;
 #endif
   if (this->command_queue_.empty()) return;
+  const auto picker_open = this->command_queue_.front().picker_open;
   this->command_buffer_.assign(this->command_queue_.front().payload);
   this->command_queue_.pop_front();
   ++this->display_queue_revision_;
@@ -1440,7 +1448,9 @@ void NSPanelLovelace::process_display_command_queue_() {
   crc_data[0] = static_cast<uint8_t>(crc & 0xFF);
   crc_data[1] = static_cast<uint8_t>((crc >> 8) & 0xFF);
   this->write_array(crc_data.data(), 2);
-  
+  if (picker_open != 0 && picker_open == this->indexed_picker_open_)
+    this->indexed_picker_invalid_entity_.clear();
+
   this->command_buffer_.clear();
   this->command_last_sent_ = millis();
 }
@@ -2156,7 +2166,7 @@ void NSPanelLovelace::process_button_press_(
         {to_string(ha_attr_type::source), value}
       }});
   } else if (button_type == button_type::modeMediaPlayer) {
-    if (entity_type != entity_type::media_player) return;
+    if (entity_type != entity_type::media_player || entity_id == this->indexed_picker_invalid_entity_) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
     auto source_list_str = entity->get_attribute(ha_attr_type::source_list);
@@ -2366,7 +2376,8 @@ void NSPanelLovelace::process_button_press_(
   else if (
       button_type == button_type::modeInputSelect ||
       button_type == button_type::modeSelect) {
-    if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select)) return;
+    if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select) ||
+        entity_id == this->indexed_picker_invalid_entity_) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
     auto options_str = entity->get_attribute(ha_attr_type::options);
@@ -2552,10 +2563,29 @@ void NSPanelLovelace::on_entity_attribute_update_(
     }
   }
 
+  const bool indexed_list = (ha_attr == ha_attr_type::options &&
+      (entity->is_type(entity_type::select) || entity->is_type(entity_type::input_select))) ||
+      (ha_attr == ha_attr_type::source_list && entity->is_type(entity_type::media_player));
+  const std::string previous = indexed_list ? std::string(entity->get_attribute(ha_attr).c_str()) : std::string();
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);
   } else {
     entity->set_attribute(ha_attr, attr_value);
+  }
+  if (indexed_list && previous != entity->get_attribute(ha_attr).c_str() && this->popup_is_input_select_) {
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item != nullptr && item->get_entity() == entity) {
+      this->indexed_picker_invalid_entity_ = entity_id;
+      ++this->indexed_picker_open_;
+      const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
+          entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
+      if (this->button_press_type_ == expected &&
+          (this->button_press_uuid_ == "uuid." + this->popup_page_current_uuid_ || this->button_press_uuid_ == entity_id)) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+      }
+    }
   }
 
   ESP_LOGD(TAG, "HA update: %s %s='%s'",

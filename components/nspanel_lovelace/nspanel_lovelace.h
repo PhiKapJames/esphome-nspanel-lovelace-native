@@ -435,7 +435,7 @@ protected:
   std::string weather_entity_id_;
   std::string language_;
 
-  struct DisplayCommand { std::string payload; bool optional; bool sleep_owned = false; bool dim_owned = false; bool unlock_clear = false; };
+  struct DisplayCommand { std::string payload; bool optional; bool sleep_owned = false; bool dim_owned = false; bool unlock_clear = false; uint32_t picker_open = 0; };
   bool dim_pending_{false};
   bool unlock_clear_pending_{false};
   std::deque<DisplayCommand> command_queue_;
@@ -459,6 +459,8 @@ protected:
   std::string popup_page_current_uuid_;
   bool popup_is_input_select_ = false;
   bool effect_picker_invalid_ = false;
+  std::string indexed_picker_invalid_entity_;
+  uint32_t indexed_picker_open_ = 0;
   bool force_current_page_update_ = false;
   uint32_t screensaver_notification_generation_ = 0;
   bool screensaver_dismissal_due_ = false;
