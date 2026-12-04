@@ -52,7 +52,8 @@ queue = re.search(r'void NSPanelLovelace::process_display_command_queue_\(\).*?^
 buffered = re.search(r'bool NSPanelLovelace::send_buffered_command_\(.*?^}', source, re.M | re.S)
 send = re.search(r'bool NSPanelLovelace::send_display_command\(.*?^}', source, re.M | re.S)
 batch = re.search(r'bool NSPanelLovelace::admit_display_batch_\(.*?^}', source, re.M | re.S)
-(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + batch.group(0) + '\n' + send.group(0))
+retire = re.search(r'void NSPanelLovelace::retire_sleep_commands_\(.*?^}', source, re.M | re.S)
+(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + retire.group(0) + '\n' + batch.group(0) + '\n' + send.group(0))
 
 # Extract the production daily-forecast slot logic verbatim so the host test
 # compiles the same code the firmware uses, not a copied parser.

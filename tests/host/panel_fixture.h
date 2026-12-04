@@ -223,7 +223,8 @@ void NSPanelLovelace::render_climate_detail_update_(StatefulPageItem *) {}
 #else
 bool NSPanelLovelace::send_display_command(const std::string &command) { command_buffer_ = command; return send_buffered_command_(); }
 bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) { for (const auto &command : commands) display.push_back(command); return true; }
-bool NSPanelLovelace::send_buffered_command_(bool) {
+void NSPanelLovelace::retire_sleep_commands_() {}
+bool NSPanelLovelace::send_buffered_command_(bool, bool) {
   if (!command_buffer_.empty()) { display.push_back(command_buffer_); command_buffer_.clear(); }
   return true;
 }

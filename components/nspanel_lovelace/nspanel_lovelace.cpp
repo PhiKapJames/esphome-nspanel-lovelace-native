@@ -366,15 +366,19 @@ void NSPanelLovelace::loop() {
   if (received && !this->buffer_.empty()) this->rx_last_byte_ms_ = millis();
 
   // Resolve the full RX drain before retrying a cancellation or expiry.
-  if (this->esp_sleep_cancel_pending_ && this->send_display_command("timeout~0")) {
-    this->esp_sleep_cancel_pending_ = false;
-    this->esp_sleep_handoff_pending_ = false;
+  if (this->esp_sleep_cancel_pending_) {
+    this->command_buffer_ = "timeout~0";
+    if (this->send_buffered_command_(false, true)) {
+      this->esp_sleep_cancel_pending_ = false;
+      this->esp_sleep_handoff_pending_ = false;
+    }
   }
   if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
       millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
     // Hand the final dim and sleepReached event to the TFT. Keep the configured
     // timeout so a touch during the hand-off can re-arm the full idle period.
-    this->esp_sleep_handoff_pending_ = this->send_display_command("timeout~1");
+    this->command_buffer_ = "timeout~1";
+    this->esp_sleep_handoff_pending_ = this->send_buffered_command_(false, true);
   }
 
   if (this->force_current_page_update_) {
@@ -609,6 +613,7 @@ void NSPanelLovelace::process_command_(const std::string &message) {
       this->render_popup_page_(tokens[2], tokens[3]);
     }
   } else if (tokens.at(1) == action_type::sleepReached) {
+    this->retire_sleep_commands_();
     this->esp_sleep_timeout_ms_ = 0;
     this->esp_sleep_handoff_pending_ = false;
     this->esp_sleep_cancel_pending_ = false;
@@ -694,6 +699,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
     commands.push_back(rendered);
   }
   if (!this->admit_display_batch_(commands)) return false;
+  this->retire_sleep_commands_();
   this->page_mgr_.find_page(page->get_uuid(), true);
   if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
   this->popup_page_current_uuid_.clear();
@@ -782,6 +788,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
     this->command_buffer_.clear();
     if (!admitted) return;
+    this->retire_sleep_commands_();
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
     this->esp_sleep_handoff_pending_ = false;
@@ -805,6 +812,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
+  this->retire_sleep_commands_();
   this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
@@ -1385,7 +1393,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   this->command_last_sent_ = millis();
 }
 
-bool NSPanelLovelace::send_buffered_command_(bool optional) {
+bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned) {
   if (this->command_buffer_.empty()) return true;
   static constexpr size_t COMMAND_QUEUE_MAX = 32;
   if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
@@ -1401,9 +1409,14 @@ bool NSPanelLovelace::send_buffered_command_(bool optional) {
     }
     this->command_queue_.erase(it);
   }
-  this->command_queue_.push_back({this->command_buffer_, optional});
+  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned});
   this->command_buffer_.clear();
   return true;
+}
+
+void NSPanelLovelace::retire_sleep_commands_() {
+  this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &command) { return command.sleep_owned; }), this->command_queue_.end());
 }
 
 bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) {

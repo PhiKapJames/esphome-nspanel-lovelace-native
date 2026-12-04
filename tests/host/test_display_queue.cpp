@@ -311,5 +311,60 @@ int main() {
     auto frame = Panel::encode(payload); transition_wire.insert(transition_wire.end(), frame.begin(), frame.end());
   }
   check(transition.tx == transition_wire, "admitted page transition emits only its exact batch, without stale cancellation");
+  for (int scenario : {0, 1, 2}) {
+    QueuePanel queued_sleep;
+    queued_sleep.create_page<EntitiesCard>("p", "Page", 0);
+    auto next = queued_sleep.create_page<EntitiesCard>("next", "Next", 10);
+    queued_sleep.send_display_command("timeout~0");
+    queued_sleep.send_display_command("keep");
+    queued_sleep.pending_cancel();
+    host_millis += 100;
+    queued_sleep.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
+    if (scenario == 2) while (queued_sleep.queued() < 31) queued_sleep.send_display_command("fill");
+    const auto before = queued_sleep.queued_payloads();
+    queued_sleep.feed(Panel::encode(scenario == 0 ? "event,sleepReached,cardGrid" : "event,buttonPress2,navNext,button"));
+    auto after = queued_sleep.queued_payloads();
+    if (scenario == 0) check(after == std::vector<std::string>{"keep"}, "sleepReached removes queued cancellation but retains custom timeout already sent");
+    if (scenario == 1) check(after.size() == 4 && after[0] == "keep" && after[1] == "pageType~cardEntities" && after[2] == "timeout~10", "admitted page retires queued cancellation");
+    if (scenario == 2) check(after == before && std::get<0>(queued_sleep.state()) == 0, "rejected page leaves queued cancellation intact");
+    std::vector<std::string> want;
+    want.push_back("timeout~0");
+    if (scenario == 0) want.push_back("keep");
+    if (scenario == 1) { std::string paint; next->render(paint); want.insert(want.end(), {"keep", "pageType~cardEntities", "timeout~10", paint}); }
+    if (scenario == 2) want.insert(want.end(), before.begin(), before.end());
+    for (int i = 0; i < 35; ++i) { host_millis += 100; queued_sleep.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &value : want) { auto frame = Panel::encode(value); wire.insert(wire.end(), frame.begin(), frame.end()); }
+    check(queued_sleep.tx == wire, "two-drain queued cancellation preserves exact retained FIFO wire");
+  }
+  QueuePanel expiry;
+  expiry.create_page<EntitiesCard>("p", "Page", 0);
+  expiry.send_display_command("ahead"); expiry.send_display_command("timeout~1");
+  expiry.set_display_timeout(70);
+  host_millis += 70000; expiry.loop();
+  expiry.feed(Panel::encode("event,sleepReached,cardGrid"));
+  for (int i = 0; i < 5; ++i) { host_millis += 100; expiry.loop(); }
+  std::vector<uint8_t> expiry_wire;
+  for (const std::string value : {"ahead", "timeout~1", "timeout~0"}) { auto f = Panel::encode(value); expiry_wire.insert(expiry_wire.end(), f.begin(), f.end()); }
+  check(expiry.tx == expiry_wire, "sleepReached retires unsent handoff while retaining custom timeout and configured timeout");
+  for (bool accept : {false, true}) {
+    QueuePanel popup;
+    auto light = popup.create_entity("light.test");
+    popup.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+    popup.send_display_command("timeout~0"); popup.send_display_command("keep"); popup.pending_cancel();
+    host_millis += 100; popup.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
+    if (!accept) while (popup.queued() < 31) popup.send_display_command("fill");
+    auto prior = popup.queued_payloads();
+    popup.feed(Panel::encode("event,pageOpenDetail,popupLight,uuid.light"));
+    auto result = popup.queued_payloads();
+    if (accept) check(result.size() == 3 && result[0] == "keep" && result[1].find("entityUpdateDetail~") == 0 && result[2] == "timeout~10", "accepted popup retires only sleep-owned cancellation");
+    else check(result == prior, "rejected popup retains sleep-owned cancellation and FIFO");
+    std::vector<std::string> expected{"timeout~0"};
+    expected.insert(expected.end(), result.begin(), result.end());
+    for (int i = 0; i < 35; ++i) { host_millis += 100; popup.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &payload : expected) { auto f = Panel::encode(payload); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(popup.tx == wire, "popup transition drains exact retained framed FIFO");
+  }
   return failures ? 1 : 0;
 }
