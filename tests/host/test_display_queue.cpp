@@ -105,6 +105,100 @@ int main() {
     }
     check(p.tx == wire, "subscription loss restores submitted A despite unsent B with exact page batch");
   }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.notify_restore");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.notify_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    p.notify();
+    auto expected = p.queued_payloads();
+    server.state_subscribed = false; p.loop();
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "queued notification supersedes stale picker restore");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.capacity_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.capacity_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    server.state_subscribed = false;
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); check(p.queued() <= 32, "restore retry respects capacity"); }
+    server.state_subscribed = true;
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; page->render(paint);
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "full queue retries exactly one restore in FIFO order");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.lifecycle_restore");
+    p.create_page<EntitiesCard>("p", "Page", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.create_page<Screensaver>("screen"); p.bookmark(render_page_option::screensaver_page, 1);
+    p.on_entity_attribute_update_("select.lifecycle_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("life" + std::to_string(i));
+    server.state_subscribed = false;
+    auto rx = Panel::encode("event,sleepReached,cardGrid"); p.rx.insert(p.rx.end(), rx.begin(), rx.end());
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("life" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "rejected RX lifecycle transition wins over picker restore");
+  }
+  for (bool retired : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.fresh_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.fresh_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("fresh" + std::to_string(i));
+    server.state_subscribed = false; p.loop();
+    server.state_subscribed = true;
+    p.on_entity_attribute_update_("select.fresh_restore", "options", "['A']");
+    p.drain_one(); p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    auto queued = p.queued_payloads();
+    if (retired) p.on_entity_attribute_update_("select.fresh_restore", "options", "['B']");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fresh" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (!retired) {
+      for (size_t i = queued.size() - 2; i < queued.size(); ++i) { auto f = Panel::encode(queued[i]); wire.insert(wire.end(), f.begin(), f.end()); }
+    } else {
+      std::string paint; page->render(paint);
+      for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    }
+    check(p.tx == wire && p.queued() == 0, "fresh picker defers restore until submission or retirement");
+  }
+  for (bool page_type : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.raw_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.raw_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    const std::string raw = page_type ? "pageType~cardGrid" : "entityUpdateDetail~ignored";
+    p.send_display_command(raw);
+    server.state_subscribed = false;
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::vector<uint8_t> wire = Panel::encode(raw);
+    if (!page_type) {
+      std::string paint; page->render(paint);
+      for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    }
+    check(p.tx == wire && p.queued() == 0, "raw page transition supersedes restore but raw detail does not");
+  }
   for (bool loss : {false, true}) {
     QueuePanel p;
     auto entity = p.create_entity("select.refresh");

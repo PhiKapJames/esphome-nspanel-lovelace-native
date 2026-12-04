@@ -480,6 +480,7 @@ protected:
   Entity *submitted_picker_entity_ = nullptr;
   Page *submitted_picker_page_ = nullptr;
   Page *picker_restore_pending_ = nullptr;
+  uint32_t picker_restore_checked_revision_ = 0;
   std::string submitted_picker_uuid_;
   std::vector<std::string> submitted_picker_options_;
   bool submitted_picker_invalid_ = false;

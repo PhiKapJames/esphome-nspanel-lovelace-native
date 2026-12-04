@@ -326,8 +326,10 @@ bool NSPanelLovelace::observe_picker_connection_() {
   // Aggregate subscription status cannot detect an unobserved loss or identify the subscribed client.
   if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
   if (this->submitted_picker_entity_ != nullptr && this->submitted_picker_page_ != nullptr) {
-    if (this->submitted_picker_page_ == this->page_mgr_.current_page())
+    if (this->submitted_picker_page_ == this->page_mgr_.current_page()) {
       this->picker_restore_pending_ = this->submitted_picker_page_;
+      this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+    }
     this->submitted_picker_page_ = nullptr;
   }
   this->picker_connection_lost_ = true;
@@ -392,9 +394,19 @@ void NSPanelLovelace::loop() {
 
   // Resolve the full RX drain before retrying a cancellation or expiry.
   if (this->picker_restore_pending_ != nullptr) {
-    if (this->picker_restore_pending_ != this->page_mgr_.current_page() ||
-        this->render_page_batch_(this->picker_restore_pending_))
+    const bool superseded = this->picker_restore_pending_ != this->page_mgr_.current_page() ||
+        std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [](const DisplayCommand &frame) {
+          return frame.popup_transition && frame.picker_entity == nullptr;
+        });
+    const bool picker_waiting = std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &frame) { return frame.popup_transition && frame.picker_entity != nullptr; });
+    if (superseded) {
       this->picker_restore_pending_ = nullptr;
+    } else if (!this->lifecycle_screensaver_due_ && !picker_waiting &&
+               this->picker_restore_checked_revision_ != this->display_queue_revision_) {
+      this->picker_restore_checked_revision_ = this->display_queue_revision_;
+      if (this->render_page_batch_(this->picker_restore_pending_)) this->picker_restore_pending_ = nullptr;
+    }
   }
   if (this->direct_timeout_pending_) this->set_display_timeout(this->direct_timeout_value_);
   if (this->esp_sleep_cancel_pending_) {
@@ -1507,6 +1519,7 @@ void NSPanelLovelace::process_display_command_queue_() {
     this->esp_sleep_cancel_pending_ = false;
   }
   if (frame.popup_transition) {
+    this->picker_restore_pending_ = nullptr;
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
          this->button_press_type_ == button_type::modeMediaPlayer ||
@@ -1633,7 +1646,10 @@ void NSPanelLovelace::dismiss_screensaver_notification_() {
 
 bool NSPanelLovelace::send_display_command(const std::string &command) {
   this->command_buffer_.assign(command);
-  return this->send_buffered_command_();
+  const bool admitted = this->send_buffered_command_();
+  if (admitted && command.rfind("pageType~", 0) == 0 && !this->command_queue_.empty())
+    this->command_queue_.back().popup_transition = true;
+  return admitted;
 }
 
 #ifdef USE_NSPANEL_TFT_UPLOAD
