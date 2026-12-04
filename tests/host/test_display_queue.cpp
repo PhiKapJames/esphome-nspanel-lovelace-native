@@ -689,6 +689,29 @@ int main() {
       check(calls.size() == 1 && calls[0].action == "select.select_option" && calls[0].data.at("option") == "NewBee", "fresh B UART opening dispatches exact value");
     }
   }
+  {
+    QueuePanel p;
+    auto entity = p.create_entity("select.raw");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("raw", entity));
+    p.on_entity_attribute_update_("select.raw", "options", "['First','Second']");
+    calls.clear();
+    p.event("event,buttonPress2,select.raw,mode-select,0");
+    check(calls.size() == 1 && calls[0].data.at("option") == "First", "raw indexed input works before any submission");
+    p.event("event,pageOpenDetail,popupInSel,uuid.raw"); p.drain_one(); p.drain_one();
+    p.redraw(); p.drain_one(); p.drain_one(); p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,select.raw,mode-select,1");
+    check(calls.empty(), "raw indexed tap rejected after page transition submitted");
+    p.event("event,pageOpenDetail,popupInSel,uuid.raw"); p.drain_one();
+    p.event("event,buttonPress2,select.raw,mode-select,1");
+    check(calls.size() == 1 && calls[0].action == "select.select_option" &&
+          calls[0].data == Data{{"entity_id", "select.raw"}, {"option", "Second"}},
+          "fresh submitted picker dispatches raw indexed action and value");
+    auto media = p.create_entity("media_player.direct");
+    (void) media;
+    calls.clear(); p.event("event,buttonPress2,media_player.direct,speaker-sel,Radio");
+    check(calls.size() == 1 && calls[0].action == "media_player.select_source" &&
+          calls[0].data.at("source") == "Radio", "direct media source remains independent");
+  }
   QueuePanel picker;
   auto light = picker.create_entity("light.test");
   picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));

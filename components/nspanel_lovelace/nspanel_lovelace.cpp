@@ -1933,8 +1933,9 @@ void NSPanelLovelace::process_button_press_(
       if (entity_type == nullptr) return;
     }
   }
-  if (indexed_press && this->submitted_picker_entity_ != nullptr &&
-      (entity_id != this->submitted_picker_entity_->get_entity_id() || this->submitted_picker_invalid_)) return;
+  if (indexed_press && this->submitted_popup_known_ &&
+      (this->submitted_picker_entity_ == nullptr || entity_id != this->submitted_picker_entity_->get_entity_id() ||
+       this->submitted_picker_invalid_)) return;
 
   const auto dot = entity_id.find('.');
   const bool navigation = entity_type == entity_type::nav_prev || entity_type == entity_type::nav_next ||
