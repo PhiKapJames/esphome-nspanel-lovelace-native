@@ -331,14 +331,15 @@ void NSPanelLovelace::loop() {
     return;
   }
 #endif
+  if (this->esp_sleep_cancel_pending_ && this->send_display_command("timeout~0")) {
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_handoff_pending_ = false;
+  }
   if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
       millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
     // Hand the final dim and sleepReached event to the TFT. Keep the configured
     // timeout so a touch during the hand-off can re-arm the full idle period.
-    this->esp_sleep_handoff_pending_ = true;
-    this->command_buffer_.assign("timeout").append(1, SEPARATOR)
-      .append(esphome::to_string(1));
-    this->send_buffered_command_();
+    this->esp_sleep_handoff_pending_ = this->send_display_command("timeout~1");
   }
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   this->check_weather_forecast_();
@@ -428,6 +429,7 @@ void NSPanelLovelace::set_display_timeout(uint16_t timeout) {
   // timed here; the TFT gets a one-second timer at the deadline so it still
   // performs the dim and sends sleepReached.
   this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_cancel_pending_ = false;
   if (timeout > TFT_MAX_SLEEP_TIMEOUT_S) {
     this->esp_sleep_timeout_ms_ = static_cast<uint32_t>(timeout) * 1000U;
     this->esp_sleep_start_ms_ = millis();
@@ -588,10 +590,11 @@ void NSPanelLovelace::process_command_(const std::string &message) {
       if (this->esp_sleep_timeout_ms_ != 0) {
         if (this->esp_sleep_handoff_pending_) {
           // Stop the TFT countdown and restore the full idle period.
-          this->esp_sleep_handoff_pending_ = false;
-          this->command_buffer_.assign("timeout").append(1, SEPARATOR)
-            .append(esphome::to_string(0));
-          this->send_buffered_command_();
+          this->esp_sleep_cancel_pending_ = true;
+          if (this->send_display_command("timeout~0")) {
+            this->esp_sleep_cancel_pending_ = false;
+            this->esp_sleep_handoff_pending_ = false;
+          }
         }
         this->esp_sleep_start_ms_ = millis();
       }
@@ -611,6 +614,7 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     if (!this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false)) {
       this->esp_sleep_timeout_ms_ = 0;
       this->esp_sleep_handoff_pending_ = false;
+      this->esp_sleep_cancel_pending_ = false;
     }
     //std::string page = tokens.at(2);
     this->render_page_(render_page_option::screensaver_page);
@@ -699,6 +703,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
   this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_cancel_pending_ = false;
   this->esp_sleep_timeout_ms_ = timeout > 65 ? static_cast<uint32_t>(timeout) * 1000U : 0;
   if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
   this->force_current_page_update_ = false;
@@ -784,6 +789,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
     this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
     this->esp_sleep_timeout_ms_ = 0;
     return;
   }
@@ -807,6 +813,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
   this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_cancel_pending_ = false;
   this->esp_sleep_timeout_ms_ = 0;
 }
 

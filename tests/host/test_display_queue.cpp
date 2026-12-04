@@ -254,5 +254,21 @@ int main() {
   invalid_timer.set_marker(); auto invalid_state = invalid_timer.state();
   invalid_timer.event("event,pageOpenDetail,popupTimer,uuid.timer");
   check(invalid_timer.queued() == 0 && invalid_timer.state() == invalid_state, "invalid timer data cannot partially open");
+  QueuePanel sleep;
+  sleep.create_page<EntitiesCard>("sleep", "Sleep", 0);
+  host_millis = 1000;
+  sleep.set_display_timeout(70);
+  for (int i = 0; i < 31; ++i) sleep.send_display_command("full" + std::to_string(i));
+  host_millis += 70000;
+  sleep.loop();
+  check(!std::get<5>(sleep.state()), "rejected sleep handoff stays uncommitted");
+  sleep.loop();
+  check(std::get<5>(sleep.state()), "sleep handoff retries after queue drains");
+  sleep.send_display_command("fill");
+  sleep.event("event,buttonPress2,light.test,onOff,1");
+  check(std::get<5>(sleep.state()), "rejected TFT countdown cancellation stays pending");
+  host_millis += 100; sleep.loop();
+  sleep.loop();
+  check(!std::get<5>(sleep.state()), "TFT countdown cancellation retries after drain");
   return failures ? 1 : 0;
 }

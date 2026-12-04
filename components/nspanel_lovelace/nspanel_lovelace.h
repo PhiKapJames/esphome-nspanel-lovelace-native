@@ -438,6 +438,7 @@ protected:
   uint32_t esp_sleep_timeout_ms_{0};
   uint32_t esp_sleep_start_ms_{0};
   // True after handing sleep to the TFT's one-second timer, before sleepReached.
+  bool esp_sleep_cancel_pending_ = false;
   bool esp_sleep_handoff_pending_{false};
 
   bool button_press_timeout_set_ = false;
