@@ -328,7 +328,7 @@ protected:
   void process_command_(const std::string &message);
   bool send_buffered_command_(bool optional = false, bool sleep_owned = false, bool dim_owned = false, bool unlock_clear = false);
   void retire_sleep_commands_();
-  bool admit_display_batch_(const std::vector<std::string> &commands);
+  bool admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear = false);
   void process_display_command_queue_();
   void process_button_press_(const std::string &entity_id,
     const std::string &button_type,

@@ -31,6 +31,38 @@ struct QueuePanel : Panel {
 int main() {
   {
     QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234");
+    for (int i = 0; i < 29; ++i) n.send_display_command("required" + std::to_string(i));
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    auto before = n.queued_payloads(); auto state = n.state();
+    n.redraw();
+    check(n.queued_payloads() == before && n.state() == state, "same-page redraw cannot reclaim keypad clear");
+  }
+  for (int count : {29, 30}) {
+    QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234"); card->set_destination("other");
+    auto other = n.create_page<EntitiesCard>("other", "Other", 0);
+    for (int i = 0; i < count; ++i) n.send_display_command("required" + std::to_string(i));
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    auto before = n.queued_payloads(); auto state = n.state();
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+    auto pending = n.timeouts.extract("btnpr"); if (!pending.empty()) pending.mapped()();
+    if (count == 29) check(std::get<0>(n.state()) == 1 && n.queued() == 32, "destination reclaims clear at exact capacity");
+    else check(std::get<0>(n.state()) == std::get<0>(state) && n.queued_payloads() == before, "one slot short retains clear and current page");
+    for (int i = 0; i < 34; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < count; ++i) { auto f = Panel::encode("required" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint;
+    if (count == 29) {
+      other->render(paint);
+      for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+        auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+      }
+    } else { card->render(paint); auto f = Panel::encode(paint); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(n.tx == wire && n.queued() == 0, "capacity boundary drains exact FIFO wire");
+  }
+  {
+    QueuePanel n;
     auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234"); card->set_destination("other");
     auto other = n.create_page<EntitiesCard>("other", "Other", 0);
     n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");

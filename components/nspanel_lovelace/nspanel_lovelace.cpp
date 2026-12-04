@@ -711,13 +711,10 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
     screensaver->render_status_update(rendered);
     commands.push_back(rendered);
   }
-  if (!this->admit_display_batch_(commands)) return false;
-  if (page != this->page_mgr_.current_page()) {
+  const bool departing = page != this->page_mgr_.current_page();
+  if (!this->admit_display_batch_(commands, departing)) return false;
+  if (departing) {
     this->unlock_clear_pending_ = false;
-    const auto size = this->command_queue_.size();
-    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
-        [](const DisplayCommand &command) { return command.unlock_clear; }), this->command_queue_.end());
-    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
     ++this->screensaver_notification_generation_;
     this->screensaver_dismissal_due_ = false;
     this->cancel_timeout("screensaver_notify");
@@ -1457,19 +1454,22 @@ void NSPanelLovelace::retire_sleep_commands_() {
   if (this->command_queue_.size() != size) ++this->display_queue_revision_;
 }
 
-bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) {
+bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear) {
   constexpr size_t MAX_QUEUE = 32;
   if (commands.size() > MAX_QUEUE) return false;
-  size_t victims = commands.size() > MAX_QUEUE - this->command_queue_.size() ?
-      commands.size() - (MAX_QUEUE - this->command_queue_.size()) : 0;
+  size_t reclaimable = 0;
+  for (const auto &command : this->command_queue_) if (retire_unlock_clear && command.unlock_clear) ++reclaimable;
+  const size_t retained = this->command_queue_.size() - reclaimable;
+  size_t victims = commands.size() > MAX_QUEUE - retained ? commands.size() - (MAX_QUEUE - retained) : 0;
   size_t available = 0;
-  for (const auto &command : this->command_queue_) if (command.optional) ++available;
+  for (const auto &command : this->command_queue_) if (command.optional && !(retire_unlock_clear && command.unlock_clear)) ++available;
   if (victims > available) {
     ESP_LOGW(TAG, "Display batch rejected: queue full");
     return false;
   }
-  for (auto it = this->command_queue_.begin(); it != this->command_queue_.end() && victims;) {
-    if (it->optional) { it = this->command_queue_.erase(it); --victims; }
+  for (auto it = this->command_queue_.begin(); it != this->command_queue_.end();) {
+    if (retire_unlock_clear && it->unlock_clear) it = this->command_queue_.erase(it);
+    else if (victims && it->optional) { it = this->command_queue_.erase(it); --victims; }
     else ++it;
   }
   for (const auto &command : commands) this->command_queue_.push_back({command, false});
