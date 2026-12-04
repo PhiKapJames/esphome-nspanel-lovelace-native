@@ -331,6 +331,15 @@ void NSPanelLovelace::loop() {
     return;
   }
 #endif
+  if (api::global_api_server != nullptr &&
+      !api::global_api_server->is_connected_with_state_subscription()) {
+    if (this->button_press_timeout_set_) {
+      this->cancel_timeout("btnpr");
+      this->button_press_timeout_set_ = false;
+      this->button_press_type_.clear();
+      this->button_press_value_.clear();
+    }
+  }
   if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
       millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
     // Hand the final dim and sleepReached event to the TFT. Keep the configured
@@ -1800,7 +1809,10 @@ void NSPanelLovelace::process_button_press_(
   }
 
   const auto dispatch_now = [&]() {
-    if (called_from_timeout) return true;
+    if (called_from_timeout) {
+      return api::global_api_server != nullptr &&
+             api::global_api_server->is_connected_with_state_subscription();
+    }
     if (internal_id == this->button_press_uuid_ && button_type == this->button_press_type_) {
       this->button_press_value_ = value;
       if (!this->button_press_timeout_set_) {
@@ -2490,9 +2502,13 @@ void NSPanelLovelace::on_entity_attribute_update_(
   }
 
   if (ha_attr == ha_attr_type::state) {
+    if (entity->get_state() == attr_value.c_str()) return;
     entity->set_state(attr_value);
   } else {
+    auto &slot = entity->get_attribute(ha_attr);
+    const std::string before(slot.c_str(), slot.size());
     entity->set_attribute(ha_attr, attr_value);
+    if (before == entity->get_attribute(ha_attr).c_str()) return;
   }
 
   ESP_LOGD(TAG, "HA update: %s %s='%s'",

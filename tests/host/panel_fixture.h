@@ -137,7 +137,8 @@ struct APIServer {
   template<class... Args> void subscribe_home_assistant_state(Args&&...) {}
   bool is_connected_with_state_subscription() const { return state_subscribed; }
 };
-APIServer *global_api_server = nullptr;
+static APIServer default_api_server{true};
+APIServer *global_api_server = &default_api_server;
 }
 namespace api {
 // Stub of esphome::api::HomeAssistantServiceCallAction<>: only play() is

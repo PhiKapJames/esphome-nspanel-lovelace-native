@@ -1174,6 +1174,37 @@ static void test_chart_refresh_scope() {
         "cardPower still refreshes for any sensor update");
 }
 
+static void test_ha_outage_guards() {
+  Panel panel;
+  api::global_api_server->state_subscribed = true;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+  light->set_state("on");
+
+  // Unchanged attribute/state updates must not mark fresh or force rerender.
+  display.clear();
+  panel.on_entity_attribute_update_("light.test", "state", "on");
+  panel.run_timeout("light.test");
+  check(display.empty(), "unchanged state does not force rerender");
+  light->set_attribute(ha_attr_type::brightness, "128");
+  display.clear();
+  panel.on_entity_attribute_update_("light.test", "brightness", "128");
+  panel.run_timeout("light.test");
+  check(display.empty(), "unchanged attribute does not force rerender");
+
+  // Delayed HA-bound press must not replay across disconnect.
+  calls.clear();
+  panel.frame("event,buttonPress2,light.test,OnOff,1");
+  check(calls.size() == 1, "initial press dispatches while connected");
+  calls.clear();
+  panel.feed(Panel::encode("event,buttonPress2,light.test,OnOff,0"));
+  api::global_api_server->state_subscribed = false;
+  panel.run_timeout("btnpr");
+  check(calls.empty(), "debounced press does not replay while HA disconnected");
+  api::global_api_server->state_subscribed = true;
+}
+
 int main() {
   test_uart_recovery();
   test_service_tile();
@@ -1194,6 +1225,7 @@ int main() {
   test_pin_trace_redacted_but_callback_raw();
   test_chart_card_render();
   test_chart_refresh_scope();
+  test_ha_outage_guards();
   test_uuid();
   return failures != 0;
 }
