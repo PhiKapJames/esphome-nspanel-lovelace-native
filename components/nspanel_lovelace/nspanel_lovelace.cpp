@@ -2003,8 +2003,7 @@ void NSPanelLovelace::process_button_press_(
   auto entity_type = get_entity_type(internal_id);
   std::string entity_id = internal_id;
   
-  // Until a loss is observed, retain the legacy light picker admission behavior.
-  if (button_type == button_type::modeLight && this->picker_connection_lost_ &&
+  if (button_type == button_type::modeLight &&
       (!this->observe_picker_connection_() || !this->submitted_popup_known_ || this->submitted_picker_invalid_ ||
        this->submitted_picker_entity_ == nullptr || !this->submitted_picker_entity_->is_type(entity_type::light) ||
        internal_id != "uuid." + this->submitted_picker_uuid_)) return;
@@ -2521,7 +2520,7 @@ void NSPanelLovelace::process_button_press_(
     if (item == nullptr || item->get_entity_id() != entity_id) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    const auto &effects = this->picker_connection_lost_ ? this->submitted_picker_options_ : entity->get_effects();
+    const auto &effects = this->submitted_picker_options_;
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
         static_cast<size_t>(index) >= effects.size()) return;

@@ -277,6 +277,8 @@ struct Panel : NSPanelLovelace {
   void submit_fixture_picker(const std::string &uuid, Entity *entity) {
     submitted_picker_entity_ = entity;
     submitted_picker_uuid_ = uuid;
+    submitted_picker_options_ = entity->is_type(entity_type::light) ? entity->get_effects() : entity->get_selection_options();
+    submitted_picker_invalid_ = false;
     submitted_popup_known_ = true;
   }
 #endif

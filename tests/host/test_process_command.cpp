@@ -301,6 +301,7 @@ static void test_light_effect_popup() {
   panel.on_entity_attribute_update_("light.test", "effect_list", "['', '?', 'Pulse?Fast', '', 'Sea~Blue, Slow']");
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("~_?Pulse_Fast?Sea_Blue, Slow~") != std::string::npos,
         "effect labels preserve one slot per nonempty entry and escape TFT delimiters");
   for (const auto &[index, effect] : {std::pair{"0", "?"}, std::pair{"1", "Pulse?Fast"}, std::pair{"2", "Sea~Blue, Slow"}}) {
@@ -335,6 +336,7 @@ static void test_effect_utf8() {
     panel.run_timeout("light.test");
     display.clear();
     panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+    panel.submit_fixture_picker("light", light.get());
   };
   const auto tap = [&](int index, const std::string &effect) {
     calls.clear();

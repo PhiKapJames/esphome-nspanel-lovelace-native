@@ -540,6 +540,34 @@ int main() {
     calls.clear(); p.event("event,buttonPress2,uuid.change,mode-light,0");
     check(calls.size() == 1 && calls[0].data.at("effect") == "New", "changed effect list rearms after fresh submission");
   }
+  {
+    QueuePanel p;
+    auto light = p.create_entity("light.startup");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("startup", light));
+    p.on_entity_attribute_update_("light.startup", "effect_list", "['Sea~Blue, Slow','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.startup");
+    calls.clear(); p.event("event,buttonPress2,uuid.startup,mode-light,0");
+    check(calls.empty(), "first light picker rejects tap before UART submission");
+    p.drain_one(); p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.startup,mode-light,0");
+    check(calls.size() == 1 && calls[0].data == Data{{"entity_id", "light.startup"}, {"effect", "Sea~Blue, Slow"}},
+          "submitted first light picker dispatches original effect");
+  }
+  {
+    QueuePanel p;
+    auto light = p.create_entity("light.obsolete");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("obsolete", light));
+    p.on_entity_attribute_update_("light.obsolete", "effect_list", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.obsolete");
+    p.on_entity_attribute_update_("light.obsolete", "effect_list", "['New']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.obsolete");
+    calls.clear(); p.event("event,buttonPress2,uuid.obsolete,mode-light,0");
+    check(calls.empty(), "obsolete first opening cannot authorize replacement before UART");
+    while (p.queued()) p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.obsolete,mode-light,0");
+    check(calls.size() == 1 && calls[0].data == Data{{"entity_id", "light.obsolete"}, {"effect", "New"}},
+          "replacement light opening authorizes its submitted mapping");
+  }
   for (bool media : {false, true}) {
     QueuePanel p;
     const std::string id = media ? "media_player.startup" : "select.startup";
@@ -1288,6 +1316,7 @@ int main() {
   picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
   picker.on_entity_attribute_update_("light.test", "effect_list", "['Old','Other']");
   picker.event("event,pageOpenDetail,popupInSel,uuid.light");
+  picker.drain_one(); picker.drain_one();
   calls.clear();
   picker.event("event,buttonPress2,uuid.light,mode-light,0");
   picker.event("event,buttonPress2,uuid.light,mode-light,1");
@@ -1315,6 +1344,7 @@ int main() {
   check(calls.empty(), "ordinary refresh does not rearm stale picker");
   for (int i = 0; i < 32; ++i) { host_millis += 100; picker.loop(); }
   picker.event("event,pageOpenDetail,popupInSel,uuid.light");
+  picker.drain_one(); picker.drain_one();
   calls.clear();
   picker.event("event,buttonPress2,uuid.light,mode-light,0");
   check(calls.size() == 1 && calls.front().data.at("effect") == "New", "fresh picker opening permits new effect selection");
