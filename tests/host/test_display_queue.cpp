@@ -52,11 +52,44 @@ int main() {
   {
     QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0);
     for (int i = 0; i < 32; ++i) p.send_display_command("fill");
-    p.set_display_timeout(70); p.set_display_timeout(10); p.set_display_timeout(0);
+    p.set_display_timeout(10); p.set_display_timeout(0); p.set_display_timeout(25);
     p.drain_one(); for (int i = 0; i < 34; ++i) { host_millis += 100; p.loop(); }
     std::vector<uint8_t> wire; for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill"); wire.insert(wire.end(), f.begin(), f.end()); }
-    auto f = Panel::encode("timeout~0"); wire.insert(wire.end(), f.begin(), f.end());
+    auto f = Panel::encode("timeout~25"); wire.insert(wire.end(), f.begin(), f.end());
     check(p.tx == wire, "only newest rejected direct timeout retries");
+  }
+  for (bool accept : {false, true}) {
+    QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0);
+    auto alarm = p.create_entity("alarm_control_panel.home");
+    alarm->set_attribute(ha_attr_type::open_sensors, "door,window");
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    p.set_display_timeout(25);
+    if (accept) for (int i = 0; i < 2; ++i) p.drain_one();
+    auto before = p.state();
+    p.event("event,buttonPress2,alarm_control_panel.home,opnSensorNotify");
+    check(p.state() == before && p.queued() == 32, "alarm admission preserves committed timer and queue cap");
+    for (int i = 0; i < 36; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (accept) {
+      for (const std::string s : {"pageType~popupNotify", "entityUpdateDetail~~~65535~~65535~~65535~- door\r\n- window\r\n~65535~0"}) {
+        auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+      }
+    } else { auto f = Panel::encode("timeout~25"); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, accept ? "accepted alarm supersedes pending timeout exact wire" : "rejected alarm preserves pending timeout exact wire");
+  }
+  {
+    QueuePanel p; auto page = p.create_page<EntitiesCard>("p", "P", 10);
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill");
+    p.set_display_timeout(25);
+    for (int i = 0; i < 3; ++i) p.drain_one();
+    p.redraw();
+    for (int i = 0; i < 36; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill"); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; page->render(paint);
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~10"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "accepted same-page redraw supersedes pending timeout exact wire");
   }
   for (bool accept : {false, true}) {
     QueuePanel p; auto light = p.create_entity("light.test");

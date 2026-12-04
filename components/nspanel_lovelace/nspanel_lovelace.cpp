@@ -785,7 +785,9 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     // timeout
     .append(std::to_string(timeout));
 
-  this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_});
+  if (this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_})) {
+    this->direct_timeout_pending_ = false;
+  }
   this->command_buffer_.clear();
 }
 
