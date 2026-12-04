@@ -738,6 +738,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   }
   const bool departing = page != this->page_mgr_.current_page();
   if (!this->admit_display_batch_(commands, departing)) return false;
+  this->command_queue_[this->command_queue_.size() - commands.size()].popup_transition = true;
   this->lifecycle_screensaver_due_ = false;
   if (departing) {
     this->unlock_clear_pending_ = false;
@@ -748,7 +749,6 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   this->retire_sleep_commands_();
   this->page_mgr_.find_page(page->get_uuid(), true);
   if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
-  ++this->indexed_picker_open_;
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
   this->esp_sleep_handoff_pending_ = false;
@@ -811,6 +811,8 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     .append(std::to_string(timeout));
 
   if (this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_})) {
+    if (this->command_queue_.size() >= 2)
+      this->command_queue_[this->command_queue_.size() - 2].popup_transition = true;
     this->lifecycle_screensaver_due_ = false;
     this->direct_timeout_pending_ = false;
   }
@@ -838,9 +840,9 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
     this->command_buffer_.clear();
     if (!admitted) return;
+    this->command_queue_[this->command_queue_.size() - 2].popup_transition = true;
     this->lifecycle_screensaver_due_ = false;
     this->retire_sleep_commands_();
-    ++this->indexed_picker_open_;
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
     this->esp_sleep_handoff_pending_ = false;
@@ -864,10 +866,13 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
-  ++this->indexed_picker_open_;
-  if (input_select && !item->is_type(entity_type::light) && this->command_queue_.size() >= 2 &&
-      item->get_entity_id() == this->indexed_picker_invalid_entity_) {
-    this->command_queue_[this->command_queue_.size() - 2].picker_open = this->indexed_picker_open_;
+  if (this->command_queue_.size() >= 2) {
+    auto &frame = this->command_queue_[this->command_queue_.size() - (timer ? 1 : 2)];
+    frame.popup_transition = true;
+    if (input_select && !item->is_type(entity_type::light)) {
+      frame.picker_entity = item->get_entity();
+      frame.picker_uuid = uuid;
+    }
   }
   this->lifecycle_screensaver_due_ = false;
   this->retire_sleep_commands_();
@@ -1426,8 +1431,8 @@ void NSPanelLovelace::process_display_command_queue_() {
   if (this->is_updating_) return;
 #endif
   if (this->command_queue_.empty()) return;
-  const auto picker_open = this->command_queue_.front().picker_open;
-  this->command_buffer_.assign(this->command_queue_.front().payload);
+  auto frame = std::move(this->command_queue_.front());
+  this->command_buffer_.assign(frame.payload);
   this->command_queue_.pop_front();
   ++this->display_queue_revision_;
 
@@ -1448,8 +1453,21 @@ void NSPanelLovelace::process_display_command_queue_() {
   crc_data[0] = static_cast<uint8_t>(crc & 0xFF);
   crc_data[1] = static_cast<uint8_t>((crc >> 8) & 0xFF);
   this->write_array(crc_data.data(), 2);
-  if (picker_open != 0 && picker_open == this->indexed_picker_open_)
-    this->indexed_picker_invalid_entity_.clear();
+  if (frame.popup_transition) {
+    if (this->submitted_picker_entity_ != nullptr &&
+        (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+         this->button_press_type_ == button_type::modeMediaPlayer) &&
+        (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ ||
+         this->button_press_uuid_ == this->submitted_picker_entity_->get_entity_id())) {
+      this->cancel_timeout("btnpr");
+      this->button_press_timeout_set_ = false;
+      this->button_press_type_.clear();
+    }
+    this->submitted_popup_known_ = true;
+    this->submitted_picker_entity_ = frame.picker_entity;
+    this->submitted_picker_uuid_ = std::move(frame.picker_uuid);
+    this->submitted_picker_invalid_ = frame.picker_stale;
+  }
 
   this->command_buffer_.clear();
   this->command_last_sent_ = millis();
@@ -1898,14 +1916,25 @@ void NSPanelLovelace::process_button_press_(
   auto entity_type = get_entity_type(internal_id);
   std::string entity_id = internal_id;
   
+  const bool indexed_press = button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
+      button_type == button_type::modeMediaPlayer;
   if (entity_type == entity_type::uuid) {
-    const auto *resolved_id = this->try_replace_uuid_with_entity_id_(internal_id);
-    if (resolved_id == nullptr) return;
-    ESP_LOGV(TAG, "Lookup %s -> %s", internal_id.c_str(), resolved_id->c_str());
-    entity_id = *resolved_id;
-    entity_type = get_entity_type(entity_id);
-    if (entity_type == nullptr) return;
+    if (indexed_press && this->submitted_popup_known_) {
+      if (this->submitted_picker_entity_ == nullptr || internal_id != "uuid." + this->submitted_picker_uuid_ ||
+          this->submitted_picker_invalid_) return;
+      entity_id = this->submitted_picker_entity_->get_entity_id();
+      entity_type = get_entity_type(entity_id);
+    } else {
+      const auto *resolved_id = this->try_replace_uuid_with_entity_id_(internal_id);
+      if (resolved_id == nullptr) return;
+      ESP_LOGV(TAG, "Lookup %s -> %s", internal_id.c_str(), resolved_id->c_str());
+      entity_id = *resolved_id;
+      entity_type = get_entity_type(entity_id);
+      if (entity_type == nullptr) return;
+    }
   }
+  if (indexed_press && this->submitted_picker_entity_ != nullptr &&
+      (entity_id != this->submitted_picker_entity_->get_entity_id() || this->submitted_picker_invalid_)) return;
 
   const auto dot = entity_id.find('.');
   const bool navigation = entity_type == entity_type::nav_prev || entity_type == entity_type::nav_next ||
@@ -2166,7 +2195,7 @@ void NSPanelLovelace::process_button_press_(
         {to_string(ha_attr_type::source), value}
       }});
   } else if (button_type == button_type::modeMediaPlayer) {
-    if (entity_type != entity_type::media_player || entity_id == this->indexed_picker_invalid_entity_) return;
+    if (entity_type != entity_type::media_player) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
     auto source_list_str = entity->get_attribute(ha_attr_type::source_list);
@@ -2376,8 +2405,7 @@ void NSPanelLovelace::process_button_press_(
   else if (
       button_type == button_type::modeInputSelect ||
       button_type == button_type::modeSelect) {
-    if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select) ||
-        entity_id == this->indexed_picker_invalid_entity_) return;
+    if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select)) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
     auto options_str = entity->get_attribute(ha_attr_type::options);
@@ -2572,15 +2600,16 @@ void NSPanelLovelace::on_entity_attribute_update_(
   } else {
     entity->set_attribute(ha_attr, attr_value);
   }
-  if (indexed_list && previous != entity->get_attribute(ha_attr).c_str() && this->popup_is_input_select_) {
-    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
-    if (item != nullptr && item->get_entity() == entity) {
-      this->indexed_picker_invalid_entity_ = entity_id;
-      ++this->indexed_picker_open_;
+  if (indexed_list && previous != entity->get_attribute(ha_attr).c_str()) {
+    for (auto &frame : this->command_queue_) {
+      if (frame.picker_entity == entity) frame.picker_stale = true;
+    }
+    if (this->submitted_picker_entity_ == entity) {
+      this->submitted_picker_invalid_ = true;
       const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
           entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
       if (this->button_press_type_ == expected &&
-          (this->button_press_uuid_ == "uuid." + this->popup_page_current_uuid_ || this->button_press_uuid_ == entity_id)) {
+          (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ || this->button_press_uuid_ == entity_id)) {
         this->cancel_timeout("btnpr");
         this->button_press_timeout_set_ = false;
         this->button_press_type_.clear();

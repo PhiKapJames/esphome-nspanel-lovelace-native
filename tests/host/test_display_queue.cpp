@@ -657,6 +657,38 @@ int main() {
     p.drain_one(); p.event(tap + "0");
     check(calls.size() == 1, "transmitted fresh opening rearms indexed picker");
   }
+  for (bool transition : {false, true}) {
+    QueuePanel p;
+    auto a = p.create_entity("select.a");
+    auto b = p.create_entity("select.b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.create_page<EntitiesCard>("next");
+    p.on_entity_attribute_update_("select.a", "options", "['One','Two']");
+    p.on_entity_attribute_update_("select.b", "options", "['Bee','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.a"); p.drain_one(); p.drain_one();
+    calls.clear();
+    p.event("event,buttonPress2,uuid.a,mode-select,0");
+    p.event("event,buttonPress2,uuid.a,mode-select,1");
+    check(p.timeouts.count("btnpr") == 1, "submitted A has pending repeat");
+    if (transition) p.go("next"); else p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    p.on_entity_attribute_update_("select.a", "options", "['Changed','One']");
+    check(p.timeouts.count("btnpr") == 0, "A update cancels submitted A repeat despite queued transition");
+    calls.clear(); p.event("event,buttonPress2,select.a,mode-select,0");
+    check(calls.empty(), "submitted A stale raw tap blocked while transition queued");
+    if (!transition) {
+      p.on_entity_attribute_update_("select.b", "options", "['NewBee','Other']");
+      p.event("event,buttonPress2,uuid.a,mode-select,0");
+      check(calls.empty(), "B update does not unblock A");
+      p.drain_one(); p.drain_one();
+      p.event("event,buttonPress2,uuid.b,mode-select,0");
+      check(calls.empty(), "B opening queued before list change remains invalid");
+      p.event("event,pageOpenDetail,popupInSel,uuid.b"); p.drain_one();
+      p.event("event,buttonPress2,uuid.b,mode-select,0");
+      check(calls.size() == 1 && calls[0].action == "select.select_option" && calls[0].data.at("option") == "NewBee", "fresh B UART opening dispatches exact value");
+    }
+  }
   QueuePanel picker;
   auto light = picker.create_entity("light.test");
   picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
