@@ -137,6 +137,39 @@ int main() {
     for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && p.queued() == 0, "full queue retries exactly one restore in FIFO order");
   }
+  for (bool admitted : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.timeout_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.timeout_restore", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    server.state_subscribed = false;
+    auto before = p.state();
+    p.loop();
+    check(p.queued() == 32 && p.state() == before && p.tx.empty(), "rejected restore is atomic");
+    if (admitted) p.drain_one();
+    p.set_display_timeout(600);
+    const auto start = host_millis;
+    if (!admitted) {
+      p.drain_one(); p.drain_one();
+      check(p.optional("optional1") && p.optional("optional2"), "restore can evict optional frames while direct timeout remains pending");
+    }
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); check(p.queued() <= 32, "timeout restore respects capacity"); }
+    server.state_subscribed = true;
+    std::vector<std::string> expected;
+    for (int i = 0; i < 32; ++i) expected.push_back("fill" + std::to_string(i));
+    std::string paint; page->render(paint);
+    if (admitted) expected.push_back("timeout~0");
+    expected.push_back("pageType~cardEntities"); expected.push_back(paint);
+    if (!admitted) expected.push_back("timeout~0");
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "restore preserves newer direct timeout and exact FIFO wire order");
+    check(std::get<3>(p.state()) == 600000 && (admitted ? std::get<4>(p.state()) == start : std::get<4>(p.state()) >= start),
+          "restore preserves direct long timeout state and deadline");
+  }
   {
     QueuePanel p;
     auto e = p.create_entity("select.lifecycle_restore");

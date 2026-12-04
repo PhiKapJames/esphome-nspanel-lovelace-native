@@ -329,6 +329,7 @@ bool NSPanelLovelace::observe_picker_connection_() {
     if (this->submitted_picker_page_ == this->page_mgr_.current_page()) {
       this->picker_restore_pending_ = this->submitted_picker_page_;
       this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+      this->picker_restore_timeout_generation_ = this->timeout_generation_;
     }
     this->submitted_picker_page_ = nullptr;
   }
@@ -405,7 +406,9 @@ void NSPanelLovelace::loop() {
     } else if (!this->lifecycle_screensaver_due_ && !picker_waiting &&
                this->picker_restore_checked_revision_ != this->display_queue_revision_) {
       this->picker_restore_checked_revision_ = this->display_queue_revision_;
-      if (this->render_page_batch_(this->picker_restore_pending_)) this->picker_restore_pending_ = nullptr;
+      const bool preserve_timeout = this->direct_timeout_pending_ ||
+          this->timeout_generation_ != this->picker_restore_timeout_generation_;
+      if (this->render_page_batch_(this->picker_restore_pending_, preserve_timeout)) this->picker_restore_pending_ = nullptr;
     }
   }
   if (this->direct_timeout_pending_) this->set_display_timeout(this->direct_timeout_value_);
@@ -771,12 +774,12 @@ void NSPanelLovelace::render_current_page_() {
   this->render_page_batch_(this->page_mgr_.current_page());
 }
 
-bool NSPanelLovelace::render_page_batch_(Page *page) {
+bool NSPanelLovelace::render_page_batch_(Page *page, bool preserve_timeout) {
   if (!page) return false;
   std::vector<std::string> commands;
   commands.emplace_back(std::string("pageType").append(1, SEPARATOR).append(page->get_render_type_str()));
   const uint16_t timeout = page->get_sleep_timeout();
-  commands.emplace_back(std::string("timeout").append(1, SEPARATOR)
+  if (!preserve_timeout) commands.emplace_back(std::string("timeout").append(1, SEPARATOR)
       .append(esphome::to_string(timeout > 65 ? 0 : timeout)));
   std::string rendered;
   page->render(rendered);
@@ -788,7 +791,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   }
   const bool departing = page != this->page_mgr_.current_page();
   if (!this->admit_display_batch_(commands, departing)) return false;
-  ++this->timeout_generation_;
+  if (!preserve_timeout) ++this->timeout_generation_;
   this->command_queue_[this->command_queue_.size() - commands.size()].popup_transition = true;
   this->lifecycle_screensaver_due_ = false;
   if (departing) {
@@ -797,15 +800,17 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
     this->screensaver_dismissal_due_ = false;
     this->cancel_timeout("screensaver_notify");
   }
-  this->retire_sleep_commands_();
+  if (!preserve_timeout) this->retire_sleep_commands_();
   this->page_mgr_.find_page(page->get_uuid(), true);
   if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
-  this->esp_sleep_handoff_pending_ = false;
-  this->esp_sleep_cancel_pending_ = false;
-  this->esp_sleep_timeout_ms_ = timeout > 65 ? static_cast<uint32_t>(timeout) * 1000U : 0;
-  if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
+  if (!preserve_timeout) {
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_timeout_ms_ = timeout > 65 ? static_cast<uint32_t>(timeout) * 1000U : 0;
+    if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
+  }
   this->force_current_page_update_ = false;
   return true;
 }

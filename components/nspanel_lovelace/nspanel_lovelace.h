@@ -342,7 +342,7 @@ protected:
   void render_page_(const std::string &uuid);
   void render_page_(render_page_option d);
   void render_current_page_();
-  bool render_page_batch_(Page *page);
+  bool render_page_batch_(Page *page, bool preserve_timeout = false);
   void dismiss_screensaver_notification_();
   void retry_lifecycle_screensaver_();
   void render_item_update_();
@@ -482,6 +482,7 @@ protected:
   Page *submitted_picker_page_ = nullptr;
   Page *picker_restore_pending_ = nullptr;
   uint32_t picker_restore_checked_revision_ = 0;
+  uint32_t picker_restore_timeout_generation_ = 0;
   std::string submitted_picker_uuid_;
   std::vector<std::string> submitted_picker_options_;
   bool submitted_picker_invalid_ = false;
