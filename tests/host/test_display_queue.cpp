@@ -719,7 +719,7 @@ int main() {
   check(std::get<5>(sleep.state()), "sleep handoff retries after queue drains");
   sleep.send_display_command("fill");
   sleep.event("event,buttonPress2,light.test,onOff,1");
-  check(std::get<5>(sleep.state()), "rejected TFT countdown cancellation stays pending");
+  check(!std::get<5>(sleep.state()), "touch removes the unsent handoff even when the queue is full");
   host_millis += 100; sleep.loop();
   sleep.loop();
   check(!std::get<5>(sleep.state()), "TFT countdown cancellation retries after drain");
@@ -787,6 +787,34 @@ int main() {
     std::vector<uint8_t> wire;
     for (const auto &value : want) { auto frame = Panel::encode(value); wire.insert(wire.end(), frame.begin(), frame.end()); }
     check(queued_sleep.tx == wire, "two-drain queued cancellation preserves exact retained FIFO wire");
+  }
+  for (bool full : {false, true}) {
+    QueuePanel pending; pending.create_page<EntitiesCard>("p", "Page", 0);
+    pending.set_display_timeout(70);
+    host_millis += 100; pending.loop();
+    pending.send_display_command("ahead");
+    host_millis += 70000; pending.loop();
+    pending.send_display_command("timeout~1");
+    if (full) while (pending.queued() < 32) pending.send_display_command("fill");
+    const auto before = pending.queued_payloads();
+    check(before.front() == "timeout~1" && before[1] == "timeout~1", "handoff is queued ahead of unrelated timeout");
+    pending.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
+    auto after = pending.queued_payloads();
+    check(after.size() == before.size() - 1 && after.front() == "timeout~1", "touch removes only unsent handoff");
+    for (int i = 0; i < 35; ++i) { host_millis += 100; pending.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("timeout~0"), std::string("ahead")}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (size_t i = 1; i < before.size(); ++i) { auto f = Panel::encode(before[i]); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(pending.tx == wire, "unsent handoff touch preserves exact FIFO wire");
+  }
+  {
+    QueuePanel sent; sent.create_page<EntitiesCard>("p", "Page", 0); sent.set_display_timeout(70);
+    host_millis += 100; sent.loop(); host_millis += 70000; sent.loop();
+    sent.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
+    host_millis += 100; sent.loop();
+    std::vector<uint8_t> wire;
+    for (const std::string s : {"timeout~0", "timeout~1", "timeout~0"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(sent.tx == wire, "transmitted handoff touch sends one cancellation");
   }
   QueuePanel expiry;
   expiry.create_page<EntitiesCard>("p", "Page", 0);

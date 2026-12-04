@@ -611,8 +611,15 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     if ((tokens.size() == 4 || tokens.size() == 5) && !tokens[2].empty() && !tokens[3].empty()) {
       if (this->esp_sleep_timeout_ms_ != 0) {
         if (this->esp_sleep_handoff_pending_) {
-          // Stop the TFT countdown and restore the full idle period.
-          this->esp_sleep_cancel_pending_ = true;
+          auto handoff = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
+              [](const DisplayCommand &command) { return command.sleep_owned && command.payload == "timeout~1"; });
+          if (handoff != this->command_queue_.end()) {
+            this->command_queue_.erase(handoff);
+            ++this->display_queue_revision_;
+            this->esp_sleep_handoff_pending_ = false;
+          } else {
+            this->esp_sleep_cancel_pending_ = true;
+          }
         }
         this->esp_sleep_start_ms_ = millis();
       }
