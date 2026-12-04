@@ -331,6 +331,11 @@ void NSPanelLovelace::loop() {
     return;
   }
 #endif
+  if (this->popup_is_input_select_ && !this->popup_selection_options_.empty() &&
+      api::global_api_server != nullptr &&
+      !api::global_api_server->is_connected_with_state_subscription()) {
+    this->popup_selection_options_.clear();
+  }
   if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
       millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
     // Hand the final dim and sleepReached event to the TFT. Keep the configured
@@ -734,6 +739,7 @@ void NSPanelLovelace::render_current_page_() {
   this->send_buffered_command_();
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
+  this->popup_selection_options_.clear();
 
   this->set_display_timeout(page->get_sleep_timeout());
   
@@ -817,6 +823,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (!entity->is_type(entity_type::climate) || entity->get_entity_id() != internal_id) return;
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
+    this->popup_selection_options_.clear();
     this->render_climate_detail_update_(entity);
     this->send_buffered_command_();
     this->set_display_timeout(10);
@@ -846,6 +853,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
   if (item == nullptr) return false;
 
+  if (!input_select) this->popup_selection_options_.clear();
   if (input_select) {
     this->render_input_select_detail_update_(item);
   } else if (item->is_type(entity_type::light)) {
@@ -1149,6 +1157,7 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
 #endif
   if (!render) {
     this->popup_is_input_select_ = false;
+    this->popup_selection_options_.clear();
     this->command_buffer_.clear();
     this->popup_page_current_uuid_.clear();
     this->render_current_page_();
@@ -1306,6 +1315,15 @@ void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item)
     options = item->get_attribute(ha_attr_type::source_list);
     state = item->get_attribute(ha_attr_type::source).c_str();
   }
+  std::vector<std::string> snapshot;
+  if (item->is_type(entity_type::light)) {
+    const auto &effects = item->get_entity()->get_effects();
+    snapshot.assign(effects.begin(), effects.end());
+  } else {
+    split_str(',', options, snapshot);
+  }
+  this->popup_selection_options_ = std::move(snapshot);
+
   if (!item->is_type(entity_type::light)) replace_all(options, ',', '?');
 
   this->command_buffer_
@@ -2068,22 +2086,21 @@ void NSPanelLovelace::process_button_press_(
       }});
   } else if (button_type == button_type::modeMediaPlayer) {
     if (entity_type != entity_type::media_player) return;
-    auto entity = this->get_entity_(entity_id);
-    if (entity == nullptr) return;
-    auto source_list_str = entity->get_attribute(ha_attr_type::source_list);
-    if (source_list_str.empty()) return;
-    std::vector<std::string> source_list;
-    split_str(',', source_list_str, source_list);
+    if (!this->popup_is_input_select_ || this->popup_page_current_uuid_.empty() ||
+        internal_id != "uuid." + this->popup_page_current_uuid_ ||
+        this->popup_selection_options_.empty()) return;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item == nullptr || item->get_entity_id() != entity_id) return;
     int index = 0;
-    if (!str_to_int(value, index)) return;
-    if (source_list.size() <= static_cast<size_t>(index)) return;
+    if (!str_to_int(value, index) || index < 0 ||
+        static_cast<size_t>(index) >= this->popup_selection_options_.size()) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
       entity_type,
       ha_action_type::select_source,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::source), source_list.at(index)}
+        {to_string(ha_attr_type::source), this->popup_selection_options_.at(static_cast<size_t>(index))}
       }});
   }
   // light cards
@@ -2277,43 +2294,40 @@ void NSPanelLovelace::process_button_press_(
       button_type == button_type::modeInputSelect ||
       button_type == button_type::modeSelect) {
     if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select)) return;
-    auto entity = this->get_entity_(entity_id);
-    if (entity == nullptr) return;
-    auto options_str = entity->get_attribute(ha_attr_type::options);
-    if (options_str.empty()) return;
-    std::vector<std::string> options;
-    split_str(',', options_str, options);
+    if (!this->popup_is_input_select_ || this->popup_page_current_uuid_.empty() ||
+        internal_id != "uuid." + this->popup_page_current_uuid_ ||
+        this->popup_selection_options_.empty()) return;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item == nullptr || item->get_entity_id() != entity_id) return;
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
-        static_cast<size_t>(index) >= options.size()) return;
+        static_cast<size_t>(index) >= this->popup_selection_options_.size()) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
       entity_type,
       ha_action_type::select_option,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::option), options.at(static_cast<size_t>(index))}
+        {to_string(ha_attr_type::option), this->popup_selection_options_.at(static_cast<size_t>(index))}
       }});
   }
   // light
   else if (button_type == button_type::modeLight) {
     if (entity_type != entity_type::light || !this->popup_is_input_select_ ||
-        this->popup_page_current_uuid_.empty() || internal_id != "uuid." + this->popup_page_current_uuid_) return;
+        this->popup_page_current_uuid_.empty() || internal_id != "uuid." + this->popup_page_current_uuid_ ||
+        this->popup_selection_options_.empty()) return;
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
     if (item == nullptr || item->get_entity_id() != entity_id) return;
-    auto entity = this->get_entity_(entity_id);
-    if (entity == nullptr) return;
-    const auto &effects = entity->get_effects();
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
-        static_cast<size_t>(index) >= effects.size()) return;
+        static_cast<size_t>(index) >= this->popup_selection_options_.size()) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
       entity_type,
       ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::effect), effects.at(static_cast<size_t>(index))}
+        {to_string(ha_attr_type::effect), this->popup_selection_options_.at(static_cast<size_t>(index))}
       }});
   }
   // timer card
@@ -2457,9 +2471,18 @@ void NSPanelLovelace::on_entity_attribute_update_(
         }
         this->popup_page_current_uuid_.clear();
         this->popup_is_input_select_ = false;
+        this->popup_selection_options_.clear();
         this->render_current_page_();
       }
       return;
+    }
+  }
+
+  if (this->popup_is_input_select_ && !this->popup_page_current_uuid_.empty() &&
+      (ha_attr == ha_attr_type::options || ha_attr == ha_attr_type::source_list)) {
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item != nullptr && item->get_entity() == entity) {
+      this->popup_selection_options_.clear();
     }
   }
 
