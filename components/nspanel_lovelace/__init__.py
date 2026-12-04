@@ -703,7 +703,7 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_EXP_VERT_UI, default=False): cv.boolean,
         cv.Optional(CONF_MODEL, default='eu'): cv.one_of('eu', 'us-l', 'us-p'),
         cv.Optional(CONF_DEFAULT_CARD): cv.string_strict,
-        cv.Optional(CONF_TFT_UPLOAD_HARDENED, default=False): cv.boolean,
+        cv.Optional(CONF_TFT_UPLOAD_HARDENED): cv.boolean,
         cv.Optional(CONF_LOCALE, default={}): SCHEMA_LOCALE,
         cv.Optional(CONF_SCREENSAVER): SCHEMA_SCREENSAVER,
         cv.Optional(CONF_DISPLAY): SCHEMA_DISPLAY,
@@ -1533,7 +1533,7 @@ async def to_code(config):
         cg.add_build_flag("-DUSE_NSPANEL_TFT_UPLOAD")
 
         esp32.include_builtin_idf_component("esp_http_client")
-        if config[CONF_TFT_UPLOAD_HARDENED]:
+        if config.get(CONF_TFT_UPLOAD_HARDENED, False):
             cg.add_build_flag("-DNSPANEL_TFT_UPLOAD_HARDENED")
             esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
             esp32.add_idf_sdkconfig_option(

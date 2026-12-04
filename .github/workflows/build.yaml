@@ -45,7 +45,7 @@ jobs:
         # codegen-no-tft is included so the USE_NSPANEL_TFT_UPLOAD-disabled
         # path is compiled at every blocking version, not just the floor.
         version: [2026.11.0, stable]
-        variant: [basic, advanced, codegen, codegen-no-tft]
+        variant: [basic, advanced, codegen, codegen-no-tft, codegen-hardened]
     container:
       image: ghcr.io/esphome/esphome:${{ matrix.version }}
     steps:
@@ -56,6 +56,14 @@ jobs:
       run: |
         cp examples/secrets-example.yaml examples/secrets.yaml
     - run: esphome compile ci/${{ matrix.variant }}.yaml
+    - name: Check hardened build configuration
+      if: matrix.variant == 'codegen-hardened'
+      run: |
+        build=ci/.esphome/build/ci-codegen-hardened
+        grep -q -- '-DNSPANEL_TFT_UPLOAD_HARDENED' "$build/CMakeLists.txt"
+        grep -q -- '-DUSE_NSPANEL_TFT_UPLOAD' "$build/CMakeLists.txt"
+        grep -q '^CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y$' "$build/sdkconfig.nspanel-codegen-hardened"
+        ! grep -Eq '^CONFIG_ESP_TLS_(INSECURE|SKIP_SERVER_CERT_VERIFY)=y$' "$build/sdkconfig.nspanel-codegen-hardened"
     - name: Test weather with managed ArduinoJson
       if: matrix.version == '2026.11.0' && matrix.variant == 'codegen'
       run: |
