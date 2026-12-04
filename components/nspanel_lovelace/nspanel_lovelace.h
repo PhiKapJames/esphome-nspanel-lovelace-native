@@ -444,6 +444,7 @@ protected:
     bool unlock_clear = false;
     bool popup_transition = false;
     Entity *picker_entity = nullptr;
+    Page *picker_page = nullptr;
     std::string picker_uuid{};
     std::vector<std::string> picker_options;
     bool picker_stale = false;
@@ -477,6 +478,8 @@ protected:
   std::vector<Entity *> fresh_picker_lists_;
   bool picker_connection_lost_ = false;
   Entity *submitted_picker_entity_ = nullptr;
+  Page *submitted_picker_page_ = nullptr;
+  Page *picker_restore_pending_ = nullptr;
   std::string submitted_picker_uuid_;
   std::vector<std::string> submitted_picker_options_;
   bool submitted_picker_invalid_ = false;

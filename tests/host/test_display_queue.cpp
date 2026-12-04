@@ -84,6 +84,27 @@ int main() {
     check(p.tx == wire, "invalidated picker pair retires without removing unrelated identical timeout or reordering FIFO");
     check(std::get<3>(p.state()) == 70000, "invalidated picker never takes card timer ownership");
   }
+  {
+    QueuePanel p;
+    auto a = p.create_entity("select.restore_a"); auto b = p.create_entity("select.restore_b");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.restore_a", "options", "['A']");
+    p.on_entity_attribute_update_("select.restore_b", "options", "['B']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    p.drain_one(); p.drain_one(); p.tx.clear();
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    server.state_subscribed = false; p.loop();
+    for (int i = 0; i < 5; ++i) { host_millis += 100; p.loop(); }
+    server.state_subscribed = true;
+    std::string paint; page->render(paint);
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire, "subscription loss restores submitted A despite unsent B with exact page batch");
+  }
   for (bool loss : {false, true}) {
     QueuePanel p;
     auto entity = p.create_entity("select.refresh");
@@ -238,6 +259,7 @@ int main() {
       server.state_subscribed = false;
       p.loop();
       check(p.timeouts.count("btnpr") == 0, "observed loss cancels deferred picker input");
+      while (p.queued()) p.drain_one();
       server.state_subscribed = true;
       p.event("event,pageOpenDetail,popupInSel,uuid.loss");
       calls.clear();

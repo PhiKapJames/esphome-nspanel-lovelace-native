@@ -325,6 +325,11 @@ void NSPanelLovelace::setup() {
 bool NSPanelLovelace::observe_picker_connection_() {
   // Aggregate subscription status cannot detect an unobserved loss or identify the subscribed client.
   if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
+  if (this->submitted_picker_entity_ != nullptr && this->submitted_picker_page_ != nullptr) {
+    if (this->submitted_picker_page_ == this->page_mgr_.current_page())
+      this->picker_restore_pending_ = this->submitted_picker_page_;
+    this->submitted_picker_page_ = nullptr;
+  }
   this->picker_connection_lost_ = true;
   this->fresh_picker_lists_.clear();
   this->submitted_picker_invalid_ = true;
@@ -386,6 +391,11 @@ void NSPanelLovelace::loop() {
   if (received && !this->buffer_.empty()) this->rx_last_byte_ms_ = millis();
 
   // Resolve the full RX drain before retrying a cancellation or expiry.
+  if (this->picker_restore_pending_ != nullptr) {
+    if (this->picker_restore_pending_ != this->page_mgr_.current_page() ||
+        this->render_page_batch_(this->picker_restore_pending_))
+      this->picker_restore_pending_ = nullptr;
+  }
   if (this->direct_timeout_pending_) this->set_display_timeout(this->direct_timeout_value_);
   if (this->esp_sleep_cancel_pending_) {
     this->command_buffer_ = "timeout~0";
@@ -898,6 +908,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     frame.popup_transition = true;
     if (input_select) {
       frame.picker_entity = item->get_entity();
+      frame.picker_page = page;
       frame.picker_uuid = uuid;
       frame.picker_options = item->is_type(entity_type::light) ? item->get_entity()->get_effects() :
           item->get_entity()->get_selection_options();
@@ -1508,6 +1519,7 @@ void NSPanelLovelace::process_display_command_queue_() {
     }
     this->submitted_popup_known_ = true;
     this->submitted_picker_entity_ = frame.picker_entity;
+    this->submitted_picker_page_ = frame.picker_page;
     this->submitted_picker_uuid_ = std::move(frame.picker_uuid);
     this->submitted_picker_options_ = std::move(frame.picker_options);
     this->submitted_picker_invalid_ = frame.picker_stale;
