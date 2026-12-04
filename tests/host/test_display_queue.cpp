@@ -86,6 +86,69 @@ int main() {
   }
   {
     QueuePanel p;
+    auto e = p.create_entity("select.changed_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.changed_restore", "options", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.drain_one(); p.drain_one(); p.tx.clear();
+    p.on_entity_attribute_update_("select.changed_restore", "options", "['New']");
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    std::string paint; page->render(paint);
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire, "changed submitted selection restores the current page");
+  }
+  for (const auto &kind : {std::string("input_select"), std::string("media_player")}) {
+    QueuePanel p;
+    const auto id = kind + ".changed_restore";
+    auto e = p.create_entity(id);
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    const auto attribute = kind == "media_player" ? "source_list" : "options";
+    p.on_entity_attribute_update_(id, attribute, "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    p.on_entity_attribute_update_(id, attribute, "['New']");
+    p.refresh();
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; page->render(paint);
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && p.queued() == 0, "changed " + kind + " retries restore without invalid detail refresh");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.unsent_change");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.unsent_change", "options", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.on_entity_attribute_update_("select.unsent_change", "options", "['New']");
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    check(p.tx.empty(), "changed unsent-only picker does not restore a page");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.changed_notify");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.changed_notify", "options", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    p.on_entity_attribute_update_("select.changed_notify", "options", "['New']");
+    p.notify();
+    auto expected = p.queued_payloads();
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "new notification supersedes changed picker restore");
+  }
+  {
+    QueuePanel p;
     auto a = p.create_entity("select.restore_a"); auto b = p.create_entity("select.restore_b");
     auto page = p.create_page<EntitiesCard>("p", "Page", 0);
     page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));

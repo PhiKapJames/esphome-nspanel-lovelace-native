@@ -961,6 +961,9 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
 
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
   if (item == nullptr) return false;
+  if (!opening && input_select && this->submitted_picker_invalid_ &&
+      this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid())
+    return false;
 
   if (input_select) {
     this->render_input_select_detail_update_(item);
@@ -2722,6 +2725,12 @@ void NSPanelLovelace::on_entity_attribute_update_(
     if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
     if (this->submitted_picker_entity_ == entity) {
       this->submitted_picker_invalid_ = true;
+      if (this->submitted_picker_page_ != nullptr && this->submitted_picker_page_ == this->page_mgr_.current_page()) {
+        this->picker_restore_pending_ = this->submitted_picker_page_;
+        this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+        this->picker_restore_timeout_generation_ = this->timeout_generation_;
+        this->submitted_picker_page_ = nullptr;
+      }
       const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
           entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
       if (this->button_press_type_ == expected &&
