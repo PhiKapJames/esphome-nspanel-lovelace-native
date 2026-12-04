@@ -2719,10 +2719,11 @@ void NSPanelLovelace::on_entity_attribute_update_(
     entity->set_attribute(ha_attr, attr_value);
   }
   if (indexed_list && previous != entity->get_selection_options()) {
-    const auto latest = std::find_if(this->command_queue_.rbegin(), this->command_queue_.rend(),
-        [](const DisplayCommand &frame) { return frame.popup_transition; });
-    if (latest != this->command_queue_.rend() && latest->picker_entity == entity &&
-        this->popup_is_input_select_ && latest->picker_uuid == this->popup_page_current_uuid_) {
+    const bool canceled_target = this->popup_is_input_select_ &&
+        std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this, entity](const DisplayCommand &frame) {
+          return frame.popup_transition && frame.picker_entity == entity && frame.picker_uuid == this->popup_page_current_uuid_;
+        });
+    if (canceled_target) {
       this->popup_page_current_uuid_.clear();
       this->popup_is_input_select_ = false;
     }

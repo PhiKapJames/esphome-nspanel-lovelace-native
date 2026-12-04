@@ -148,13 +148,37 @@ int main() {
     p.on_entity_attribute_update_("select.new_pending", "options", "['New']");
     p.event("event,pageOpenDetail,popupInSel,uuid.old");
     p.event("event,pageOpenDetail,popupInSel,uuid.new");
+    auto openings = p.queued_payloads();
+    check(openings.size() == 4 && openings[2].find("entityUpdateDetail2~uuid.new~") == 0 && openings[3] == "timeout~10",
+          "newer picker detail and timeout queued before invalidation");
+    std::vector<std::string> expected{openings[2], openings[3]};
     p.on_entity_attribute_update_("select.old_pending", "options", "['Changed']");
-    auto expected = p.queued_payloads();
     p.run_timeout("select.old_pending");
     for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
     std::vector<uint8_t> wire;
     for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && std::get<1>(p.state()) == "new", "newer unrelated picker survives old list invalidation");
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.unsent_notify");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.on_entity_attribute_update_("select.unsent_notify", "options", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.notify();
+    auto queued = p.queued_payloads();
+    std::vector<std::string> notification(queued.begin() + 2, queued.end());
+    p.on_entity_attribute_update_("select.unsent_notify", "options", "['New']");
+    p.run_timeout("select.unsent_notify");
+    for (int i = 0; i < 8; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &s : notification) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; page->render(paint);
+    auto card = Panel::encode(paint);
+    auto with_card = wire; with_card.insert(with_card.end(), card.begin(), card.end());
+    check(!notification.empty() && (p.tx == wire || p.tx == with_card) && p.queued() == 0,
+          "notification survives unsent picker invalidation without stale detail or restore");
   }
   {
     QueuePanel p;
