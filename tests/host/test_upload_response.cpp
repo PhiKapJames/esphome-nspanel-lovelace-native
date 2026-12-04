@@ -23,7 +23,7 @@ int main() {
   bad = r; bad.etag = "W/\"v1\"";
   assert(!validate_upload_response(bad, 0, 4095, 0, "", total));
   assert(!validate_upload_response(r, 0, 4095, 5000, "\"v2\"", total));
-  assert(!validate_upload_response(r, 0, 4095, 5001, "", total));
+  assert(!validate_upload_response(r, 0, 4095, 5001, "\"v1\"", total));
   bad = r; bad.length_count = 2;
   assert(!validate_upload_response(bad, 0, 4095, 0, "", total));
   bad = r; bad.etag_count = 0; bad.etag.clear();
