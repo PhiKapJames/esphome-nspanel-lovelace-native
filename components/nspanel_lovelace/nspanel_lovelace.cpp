@@ -2683,7 +2683,8 @@ void NSPanelLovelace::on_entity_attribute_update_(
           this->button_press_timeout_set_ = false;
           this->button_press_type_.clear();
         }
-        if (this->submitted_picker_entity_ == entity && this->submitted_picker_uuid_ == item->get_uuid())
+        if (!this->lifecycle_screensaver_due_ && this->submitted_picker_entity_ == entity &&
+            this->submitted_picker_uuid_ == item->get_uuid())
           this->render_current_page_();
       }
       return;

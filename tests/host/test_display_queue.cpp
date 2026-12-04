@@ -272,6 +272,25 @@ int main() {
     for (const std::string s : {"pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && p.queued() == 0, "unsent light list change preserves lifecycle without card redraw");
   }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("light.reopen_lifecycle");
+    p.create_page<EntitiesCard>("p", "Page", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.create_page<Screensaver>("screen"); p.bookmark(render_page_option::screensaver_page, 1);
+    p.on_entity_attribute_update_("light.reopen_lifecycle", "effect_list", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 30; ++i) p.send_display_command("reopen" + std::to_string(i));
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    check(p.queued() == 32, "same light reopen fills queue");
+    p.event("event,sleepReached,cardGrid"); p.drain_one();
+    p.on_entity_attribute_update_("light.reopen_lifecycle", "effect_list", "['B']");
+    check(p.queued() == 29 && p.invalid(), "effect change retires reopen and invalidates visible picker");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); check(p.queued() <= 32, "reopen lifecycle queue stays bounded"); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 30; ++i) { auto f = Panel::encode("reopen" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "newer lifecycle survives same-light reopen retirement without stale redraw");
+  }
   for (bool page_type : {false, true}) {
     QueuePanel p;
     auto e = p.create_entity("select.raw_restore");
