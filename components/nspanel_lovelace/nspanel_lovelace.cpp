@@ -477,6 +477,7 @@ void NSPanelLovelace::set_display_timeout(uint16_t timeout) {
     return;
   }
   this->direct_timeout_pending_ = false;
+  ++this->timeout_generation_;
   this->retire_sleep_commands_();
   this->esp_sleep_handoff_pending_ = false;
   this->esp_sleep_cancel_pending_ = false;
@@ -655,6 +656,7 @@ void NSPanelLovelace::process_command_(const std::string &message) {
       this->render_popup_page_(tokens[2], tokens[3]);
     }
   } else if (tokens.at(1) == action_type::sleepReached) {
+    ++this->timeout_generation_;
     this->retire_sleep_commands_();
     this->esp_sleep_timeout_ms_ = 0;
     this->esp_sleep_handoff_pending_ = false;
@@ -757,6 +759,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   }
   const bool departing = page != this->page_mgr_.current_page();
   if (!this->admit_display_batch_(commands, departing)) return false;
+  ++this->timeout_generation_;
   this->command_queue_[this->command_queue_.size() - commands.size()].popup_transition = true;
   this->lifecycle_screensaver_due_ = false;
   if (departing) {
@@ -859,6 +862,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
     this->command_buffer_.clear();
     if (!admitted) return;
+    ++this->timeout_generation_;
     this->command_queue_[this->command_queue_.size() - 2].popup_transition = true;
     this->lifecycle_screensaver_due_ = false;
     this->retire_sleep_commands_();
@@ -899,13 +903,20 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     }
   }
   this->lifecycle_screensaver_due_ = false;
-  this->retire_sleep_commands_();
+  ++this->timeout_generation_;
+  if (input_select && this->command_queue_.size() >= 2) {
+    auto &timeout = this->command_queue_.back();
+    timeout.picker_timeout = true;
+    timeout.timeout_generation = this->timeout_generation_;
+  } else {
+    this->retire_sleep_commands_();
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_timeout_ms_ = 0;
+  }
   this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
-  this->esp_sleep_handoff_pending_ = false;
-  this->esp_sleep_cancel_pending_ = false;
-  this->esp_sleep_timeout_ms_ = 0;
 }
 
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
@@ -1470,6 +1481,12 @@ void NSPanelLovelace::process_display_command_queue_() {
   crc_data[0] = static_cast<uint8_t>(crc & 0xFF);
   crc_data[1] = static_cast<uint8_t>((crc >> 8) & 0xFF);
   this->write_array(crc_data.data(), 2);
+  if (frame.picker_timeout && frame.timeout_generation == this->timeout_generation_) {
+    this->retire_sleep_commands_();
+    this->esp_sleep_timeout_ms_ = 0;
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+  }
   if (frame.popup_transition) {
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||

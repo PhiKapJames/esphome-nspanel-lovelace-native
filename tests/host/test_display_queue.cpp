@@ -34,6 +34,44 @@ int main() {
   api::global_api_server = &server;
   {
     QueuePanel p;
+    auto entity = p.create_entity("select.ownership");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.ownership", "options", "['One']");
+    p.set_display_timeout(70); p.drain_one(); p.tx.clear();
+    p.send_display_command("ahead");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    auto opening = p.queued_payloads();
+    check(std::get<3>(p.state()) == 70000 && opening.size() == 3 && opening[2] == "timeout~10",
+          "picker admission preserves long card timer");
+    host_millis += 70001; p.loop();
+    check(std::get<5>(p.state()), "card expiry can queue a handoff while picker waits");
+    p.send_display_command("timeout~1");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("ahead"), opening[1], std::string("timeout~10"), std::string("timeout~1")}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && std::get<3>(p.state()) == 0 && !std::get<5>(p.state()),
+          "submitted picker timeout retires sleep handoff but retains identical unrelated timeout");
+  }
+  for (bool direct : {false, true}) {
+    QueuePanel p;
+    auto entity = p.create_entity("select.superseded");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    auto next = p.create_page<EntitiesCard>("next", "Next", 0);
+    next->set_sleep_timeout(90);
+    p.on_entity_attribute_update_("select.superseded", "options", "['One']");
+    p.set_display_timeout(70); p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    if (direct) p.set_display_timeout(80); else p.go("next");
+    p.drain_one(); p.drain_one();
+    check(std::get<3>(p.state()) == (direct ? 80000U : 90000U),
+          direct ? "newer direct timeout survives old picker submission" : "newer card timeout survives old picker submission");
+  }
+  {
+    QueuePanel p;
     auto light = p.create_entity("light.repeat");
     p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("repeat", light));
     p.on_entity_attribute_update_("light.repeat", "effect_list", "['Old','Other']");

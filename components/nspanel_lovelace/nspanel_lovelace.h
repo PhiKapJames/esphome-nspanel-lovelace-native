@@ -447,12 +447,15 @@ protected:
     std::string picker_uuid{};
     std::vector<std::string> picker_options;
     bool picker_stale = false;
+    bool picker_timeout = false;
+    uint32_t timeout_generation = 0;
   };
   bool dim_pending_{false};
   bool unlock_clear_pending_{false};
   std::deque<DisplayCommand> command_queue_;
   unsigned long command_last_sent_ = 0;
 
+  uint32_t timeout_generation_{0};
   // Non-zero while an idle period longer than the TFT's 65 s limit is timed here.
   uint32_t esp_sleep_timeout_ms_{0};
   uint32_t esp_sleep_start_ms_{0};
