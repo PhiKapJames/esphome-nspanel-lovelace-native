@@ -55,6 +55,33 @@ int main() {
     check(p.tx == wire && std::get<3>(p.state()) == 0 && !std::get<5>(p.state()),
           "submitted picker timeout retires sleep handoff but retains identical unrelated timeout");
   }
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    QueuePanel p;
+    auto entity = p.create_entity("select.retire");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.retire", "options", "['Old']");
+    p.set_display_timeout(70); p.drain_one(); p.tx.clear();
+    p.send_display_command("ahead");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    auto opening = p.queued_payloads();
+    p.send_display_command("timeout~10");
+    p.send_display_command("after");
+    p.drain_one();
+    if (scenario == 1 || scenario == 3) {
+      p.drain_one();
+      check(std::get<3>(p.state()) == 70000, "card timer remains armed after picker detail submission");
+    }
+    if (scenario >= 2) p.on_entity_attribute_update_("select.retire", "options", "['New']");
+    else { server.state_subscribed = false; p.drain_one(); server.state_subscribed = true; }
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    std::vector<std::string> expected{"ahead"};
+    if (scenario == 1 || scenario == 3) expected.push_back(opening[1]);
+    expected.insert(expected.end(), {"timeout~10", "after"});
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, "invalidated picker pair retires without removing unrelated identical timeout or reordering FIFO");
+    check(std::get<3>(p.state()) == 70000, "invalidated picker never takes card timer ownership");
+  }
   for (bool direct : {false, true}) {
     QueuePanel p;
     auto entity = p.create_entity("select.superseded");

@@ -328,9 +328,10 @@ bool NSPanelLovelace::observe_picker_connection_() {
   this->picker_connection_lost_ = true;
   this->fresh_picker_lists_.clear();
   this->submitted_picker_invalid_ = true;
-  for (auto &frame : this->command_queue_) {
-    if (frame.picker_entity != nullptr) frame.picker_stale = true;
-  }
+  const auto queued = this->command_queue_.size();
+  this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &frame) { return frame.picker_entity != nullptr; }), this->command_queue_.end());
+  if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
   if (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
       this->button_press_type_ == button_type::modeMediaPlayer || this->button_press_type_ == button_type::modeLight) {
     this->cancel_timeout("btnpr");
@@ -907,6 +908,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
   if (input_select && this->command_queue_.size() >= 2) {
     auto &timeout = this->command_queue_.back();
     timeout.picker_timeout = true;
+    timeout.picker_entity = item->get_entity();
     timeout.timeout_generation = this->timeout_generation_;
   } else {
     this->retire_sleep_commands_();
@@ -2617,9 +2619,10 @@ void NSPanelLovelace::on_entity_attribute_update_(
         std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
       this->fresh_picker_lists_.push_back(entity);
     if (previous_effects != entity->get_effects()) {
-      for (auto &frame : this->command_queue_) {
-        if (frame.picker_entity == entity) frame.picker_stale = true;
-      }
+      const auto queued = this->command_queue_.size();
+      this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+          [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
+      if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
       if (this->submitted_picker_entity_ == entity) this->submitted_picker_invalid_ = true;
     }
   }
@@ -2655,9 +2658,10 @@ void NSPanelLovelace::on_entity_attribute_update_(
     entity->set_attribute(ha_attr, attr_value);
   }
   if (indexed_list && previous != entity->get_selection_options()) {
-    for (auto &frame : this->command_queue_) {
-      if (frame.picker_entity == entity) frame.picker_stale = true;
-    }
+    const auto queued = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
+    if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
     if (this->submitted_picker_entity_ == entity) {
       this->submitted_picker_invalid_ = true;
       const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
