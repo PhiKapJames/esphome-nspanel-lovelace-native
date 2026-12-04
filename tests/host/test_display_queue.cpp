@@ -29,6 +29,45 @@ struct QueuePanel : Panel {
 };
 
 int main() {
+  api::APIServer server;
+  server.state_subscribed = true;
+  api::global_api_server = &server;
+  for (const std::string kind : {"select", "input_select", "media_player"}) {
+    for (bool pending : {false, true}) {
+      QueuePanel p;
+      const std::string id = kind + ".loss";
+      const std::string attr = kind == "light" ? "effect_list" : kind == "media_player" ? "source_list" : "options";
+      const std::string mode = kind == "light" ? "mode-light" : kind == "media_player" ? "mode-media_player" : kind == "input_select" ? "mode-input_select" : "mode-select";
+      auto entity = p.create_entity(id);
+      p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("loss", entity));
+      p.on_entity_attribute_update_(id, attr, "['Old','Other']");
+      p.event("event,pageOpenDetail,popupInSel,uuid.loss");
+      if (!pending) { p.drain_one(); p.drain_one(); }
+      if (!pending) {
+        p.event("event,buttonPress2,uuid.loss," + mode + ",0");
+        p.event("event,buttonPress2,uuid.loss," + mode + ",1");
+        check(p.timeouts.count("btnpr") == 1, "picker repeat pending before observed loss");
+      }
+      server.state_subscribed = false;
+      p.loop();
+      check(p.timeouts.count("btnpr") == 0, "observed loss cancels deferred picker input");
+      server.state_subscribed = true;
+      p.event("event,pageOpenDetail,popupInSel,uuid.loss");
+      calls.clear();
+      p.event("event,buttonPress2,uuid.loss," + mode + ",0");
+      check(calls.empty(), "reconnect without fresh list rejects picker input");
+      p.on_entity_attribute_update_(id, attr, "['Old','Other']");
+      if (pending) { p.drain_one(); p.drain_one(); }
+      calls.clear();
+      p.event("event,buttonPress2,uuid.loss," + mode + ",0");
+      check(calls.empty(), "observed loss rejects old active or queued picker after identical list");
+      p.event("event,pageOpenDetail,popupInSel,uuid.loss");
+      p.drain_one(); p.drain_one();
+      calls.clear();
+      p.event("event,buttonPress2,uuid.loss," + mode + ",0");
+      check(calls.size() == 1, "fresh identical list and submitted opening rearm picker");
+    }
+  }
   for (bool media : {false, true}) {
     QueuePanel p;
     const std::string id = media ? "media_player.startup" : "select.startup";

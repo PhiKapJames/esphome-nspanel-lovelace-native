@@ -322,7 +322,25 @@ void NSPanelLovelace::setup() {
   });
 }
 
+bool NSPanelLovelace::observe_picker_connection_() {
+  if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
+  this->picker_connection_lost_ = true;
+  this->fresh_picker_lists_.clear();
+  this->submitted_picker_invalid_ = true;
+  for (auto &frame : this->command_queue_) {
+    if (frame.picker_entity != nullptr) frame.picker_stale = true;
+  }
+  if (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+      this->button_press_type_ == button_type::modeMediaPlayer) {
+    this->cancel_timeout("btnpr");
+    this->button_press_timeout_set_ = false;
+    this->button_press_type_.clear();
+  }
+  return false;
+}
+
 void NSPanelLovelace::loop() {
+  this->observe_picker_connection_();
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   this->observe_weather_restart_ha_();
 #endif
@@ -865,6 +883,9 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
       (input_select && (item->is_type(entity_type::light) || item->is_type(entity_type::select) ||
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
+  if (input_select && !item->is_type(entity_type::light) &&
+      (!this->observe_picker_connection_() || std::find(this->fresh_picker_lists_.begin(),
+          this->fresh_picker_lists_.end(), item->get_entity()) == this->fresh_picker_lists_.end())) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
   if (this->command_queue_.size() >= 2) {
     auto &frame = this->command_queue_[this->command_queue_.size() - (timer ? 1 : 2)];
@@ -1420,6 +1441,7 @@ void NSPanelLovelace::send_nextion_command_(const std::string &command) {
 }
 
 void NSPanelLovelace::process_display_command_queue_() {
+  this->observe_picker_connection_();
 #ifdef USE_NSPANEL_TFT_UPLOAD
   if (this->is_updating_) return;
 #endif
@@ -1912,6 +1934,8 @@ void NSPanelLovelace::process_button_press_(
   
   const bool indexed_press = button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
       button_type == button_type::modeMediaPlayer;
+  if (indexed_press && (!this->observe_picker_connection_() ||
+      (this->picker_connection_lost_ && !this->submitted_popup_known_))) return;
   if (entity_type == entity_type::uuid) {
     if (indexed_press) {
       if (!this->submitted_popup_known_ || this->submitted_picker_entity_ == nullptr || internal_id != "uuid." + this->submitted_picker_uuid_ ||
@@ -2583,6 +2607,9 @@ void NSPanelLovelace::on_entity_attribute_update_(
   const bool indexed_list = (ha_attr == ha_attr_type::options &&
       (entity->is_type(entity_type::select) || entity->is_type(entity_type::input_select))) ||
       (ha_attr == ha_attr_type::source_list && entity->is_type(entity_type::media_player));
+  if (indexed_list && this->observe_picker_connection_() &&
+      std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
+    this->fresh_picker_lists_.push_back(entity);
   const auto previous = indexed_list ? entity->get_selection_options() : std::vector<std::string>{};
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);

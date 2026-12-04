@@ -330,6 +330,7 @@ protected:
   void retire_sleep_commands_();
   bool admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear = false);
   void process_display_command_queue_();
+  bool observe_picker_connection_();
   void process_button_press_(const std::string &entity_id,
     const std::string &button_type,
     const std::string &value = "", bool called_from_timeout = false);
@@ -470,6 +471,8 @@ protected:
   std::string popup_page_current_uuid_;
   bool popup_is_input_select_ = false;
   bool effect_picker_invalid_ = false;
+  std::vector<Entity *> fresh_picker_lists_;
+  bool picker_connection_lost_ = false;
   Entity *submitted_picker_entity_ = nullptr;
   std::string submitted_picker_uuid_;
   std::vector<std::string> submitted_picker_options_;
