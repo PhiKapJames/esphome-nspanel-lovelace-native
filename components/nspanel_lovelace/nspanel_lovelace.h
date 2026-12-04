@@ -450,6 +450,7 @@ protected:
     bool picker_stale = false;
     bool picker_timeout = false;
     uint32_t timeout_generation = 0;
+    uint32_t lifecycle_generation = 0;
   };
   bool dim_pending_{false};
   bool unlock_clear_pending_{false};
@@ -489,6 +490,7 @@ protected:
   uint32_t screensaver_notification_generation_ = 0;
   bool screensaver_dismissal_due_ = false;
   bool lifecycle_screensaver_due_ = false;
+  uint32_t lifecycle_screensaver_generation_ = 0;
   uint32_t lifecycle_screensaver_checked_revision_ = 0;
   uint32_t display_queue_revision_ = 0;
   uint32_t screensaver_dismissal_checked_revision_ = 0;

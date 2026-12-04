@@ -686,6 +686,7 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     this->esp_sleep_cancel_pending_ = false;
     //std::string page = tokens.at(2);
     this->lifecycle_screensaver_due_ = true;
+    ++this->lifecycle_screensaver_generation_;
     this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
     this->retry_lifecycle_screensaver_();
   } else if (tokens.at(1) == action_type::startup) {
@@ -705,6 +706,7 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     // restore dimmode state
     this->set_display_dim();
     this->lifecycle_screensaver_due_ = true;
+    ++this->lifecycle_screensaver_generation_;
     this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
     this->retry_lifecycle_screensaver_();
 #ifdef USE_TIME
@@ -921,12 +923,13 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (input_select) {
       frame.picker_entity = item->get_entity();
       frame.picker_page = page;
+      frame.lifecycle_generation = this->lifecycle_screensaver_generation_;
       frame.picker_uuid = uuid;
       frame.picker_options = item->is_type(entity_type::light) ? item->get_entity()->get_effects() :
           item->get_entity()->get_selection_options();
     }
   }
-  this->lifecycle_screensaver_due_ = false;
+  if (!input_select) this->lifecycle_screensaver_due_ = false;
   if (!input_select) ++this->timeout_generation_;
   if (input_select && this->command_queue_.size() >= 2) {
     auto &timeout = this->command_queue_.back();
@@ -1519,6 +1522,9 @@ void NSPanelLovelace::process_display_command_queue_() {
     this->esp_sleep_cancel_pending_ = false;
   }
   if (frame.popup_transition) {
+    if (frame.picker_entity != nullptr && !frame.picker_stale &&
+        frame.lifecycle_generation == this->lifecycle_screensaver_generation_)
+      this->lifecycle_screensaver_due_ = false;
     this->picker_restore_pending_ = nullptr;
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||

@@ -180,6 +180,47 @@ int main() {
     }
     check(p.tx == wire && p.queued() == 0, "fresh picker defers restore until submission or retirement");
   }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("select.lifecycle_retired");
+    p.create_page<EntitiesCard>("p", "Page", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.create_page<Screensaver>("screen"); p.bookmark(render_page_option::screensaver_page, 1);
+    p.on_entity_attribute_update_("select.lifecycle_retired", "options", "['A']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice"); p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("retain" + std::to_string(i));
+    server.state_subscribed = false; p.loop();
+    server.state_subscribed = true;
+    p.on_entity_attribute_update_("select.lifecycle_retired", "options", "['A']");
+    p.event("event,sleepReached,cardGrid");
+    p.drain_one(); p.drain_one();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    check(p.queued() == 32, "picker fills only two available lifecycle queue slots");
+    p.on_entity_attribute_update_("select.lifecycle_retired", "options", "['B']");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); check(p.queued() <= 32, "lifecycle retry stays bounded"); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("retain" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "retired picker preserves rejected lifecycle intent and never restores old card");
+  }
+  for (bool newer_lifecycle : {false, true}) {
+    QueuePanel p;
+    auto e = p.create_entity("select.lifecycle_order");
+    p.create_page<EntitiesCard>("p", "Page", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("choice", e));
+    p.create_page<Screensaver>("screen"); p.bookmark(render_page_option::screensaver_page, 1);
+    p.on_entity_attribute_update_("select.lifecycle_order", "options", "['A']");
+    for (int i = 0; i < (newer_lifecycle ? 30 : 32); ++i) p.send_display_command("order" + std::to_string(i));
+    if (!newer_lifecycle) { p.event("event,sleepReached,cardGrid"); p.drain_one(); p.drain_one(); }
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    auto queued = p.queued_payloads();
+    if (newer_lifecycle) p.event("event,sleepReached,cardGrid");
+    while (p.queued()) p.drain_one();
+    for (int i = 0; i < 6; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < (newer_lifecycle ? 30 : 32); ++i) { auto f = Panel::encode("order" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (size_t i = queued.size() - 2; i < queued.size(); ++i) { auto f = Panel::encode(queued[i]); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (newer_lifecycle) for (const std::string s : {"pageType~screensaver", "timeout~20", "weatherUpdate"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && p.queued() == 0, "submitted picker supersedes only older lifecycle intent");
+  }
   for (bool page_type : {false, true}) {
     QueuePanel p;
     auto e = p.create_entity("select.raw_restore");
