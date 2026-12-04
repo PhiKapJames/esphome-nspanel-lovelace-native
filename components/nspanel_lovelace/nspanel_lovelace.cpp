@@ -366,6 +366,7 @@ void NSPanelLovelace::loop() {
   if (received && !this->buffer_.empty()) this->rx_last_byte_ms_ = millis();
 
   // Resolve the full RX drain before retrying a cancellation or expiry.
+  if (this->direct_timeout_pending_) this->set_display_timeout(this->direct_timeout_value_);
   if (this->esp_sleep_cancel_pending_) {
     this->command_buffer_ = "timeout~0";
     if (this->send_buffered_command_(false, true)) {
@@ -447,19 +448,20 @@ void NSPanelLovelace::set_display_timeout(uint16_t timeout) {
   // The TFT firmware only counts up to 65 seconds. Longer idle periods are
   // timed here; the TFT gets a one-second timer at the deadline so it still
   // performs the dim and sends sleepReached.
-  this->esp_sleep_handoff_pending_ = false;
-  this->esp_sleep_cancel_pending_ = false;
-  if (timeout > TFT_MAX_SLEEP_TIMEOUT_S) {
-    this->esp_sleep_timeout_ms_ = static_cast<uint32_t>(timeout) * 1000U;
-    this->esp_sleep_start_ms_ = millis();
-  } else {
-    this->esp_sleep_timeout_ms_ = 0;
-  }
-
   this->command_buffer_
     .assign("timeout").append(1, SEPARATOR)
-    .append(esphome::to_string(this->esp_sleep_timeout_ms_ != 0 ? 0 : timeout));
-  this->send_buffered_command_();
+    .append(esphome::to_string(timeout > TFT_MAX_SLEEP_TIMEOUT_S ? 0 : timeout));
+  if (!this->send_buffered_command_()) {
+    this->direct_timeout_pending_ = true;
+    this->direct_timeout_value_ = timeout;
+    return;
+  }
+  this->direct_timeout_pending_ = false;
+  this->retire_sleep_commands_();
+  this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_cancel_pending_ = false;
+  this->esp_sleep_timeout_ms_ = timeout > TFT_MAX_SLEEP_TIMEOUT_S ? static_cast<uint32_t>(timeout) * 1000U : 0;
+  if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
 }
 
 void NSPanelLovelace::set_display_active_dim(uint8_t active) {
@@ -1448,6 +1450,7 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
 }
 
 void NSPanelLovelace::retire_sleep_commands_() {
+  this->direct_timeout_pending_ = false;
   const auto size = this->command_queue_.size();
   this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
       [](const DisplayCommand &command) { return command.sleep_owned; }), this->command_queue_.end());

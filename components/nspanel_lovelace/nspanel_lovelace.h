@@ -446,6 +446,8 @@ protected:
   // True after handing sleep to the TFT's one-second timer, before sleepReached.
   bool esp_sleep_cancel_pending_ = false;
   bool esp_sleep_handoff_pending_{false};
+  bool direct_timeout_pending_{false};
+  uint16_t direct_timeout_value_{0};
 
   bool button_press_timeout_set_ = false;
   std::string button_press_uuid_;

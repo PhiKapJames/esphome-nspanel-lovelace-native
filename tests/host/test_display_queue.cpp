@@ -30,6 +30,62 @@ struct QueuePanel : Panel {
 
 int main() {
   {
+    QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0); p.pending_cancel();
+    host_millis += 100; p.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
+    p.send_display_command("keep"); p.set_display_timeout(10);
+    auto queued = p.queued_payloads();
+    check(queued == std::vector<std::string>({"keep", "timeout~10"}), "direct timeout retires stale sleep-owned cancellation");
+  }
+  for (uint16_t requested : {uint16_t(0), uint16_t(10), uint16_t(70)}) {
+    QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0); p.set_marker();
+    for (int i = 0; i < 32; ++i) p.send_display_command("full" + std::to_string(i));
+    auto state = p.state(); auto queued = p.queued_payloads();
+    p.set_display_timeout(requested);
+    check(p.state() == state && p.queued_payloads() == queued, "rejected direct timeout preserves state and queue");
+    p.drain_one();
+    for (int i = 0; i < 34; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (const auto &s : queued) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto f = Panel::encode(requested > 65 ? "timeout~0" : "timeout~" + std::to_string(requested)); wire.insert(wire.end(), f.begin(), f.end());
+    check(p.tx == wire && p.queued() == 0, "direct timeout retries with exact FIFO wire");
+  }
+  {
+    QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0);
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill");
+    p.set_display_timeout(70); p.set_display_timeout(10); p.set_display_timeout(0);
+    p.drain_one(); for (int i = 0; i < 34; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire; for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill"); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto f = Panel::encode("timeout~0"); wire.insert(wire.end(), f.begin(), f.end());
+    check(p.tx == wire, "only newest rejected direct timeout retries");
+  }
+  for (bool accept : {false, true}) {
+    QueuePanel p; auto light = p.create_entity("light.test");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill");
+    p.set_display_timeout(70);
+    if (accept) for (int i = 0; i < 2; ++i) p.drain_one();
+    p.event("event,pageOpenDetail,popupLight,uuid.light");
+    auto queued = p.queued_payloads();
+    for (int i = 0; i < 36; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire; for (int i = 0; i < (accept ? 2 : 0); ++i) { auto f = Panel::encode("fill"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const auto &s : queued) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (!accept) { auto f = Panel::encode("timeout~0"); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, accept ? "accepted detail supersedes pending timeout" : "rejected detail retains pending timeout");
+  }
+  for (bool accept : {false, true}) {
+    QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0); auto next = p.create_page<EntitiesCard>("next", "Next", 10);
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill");
+    p.set_display_timeout(70);
+    if (accept) for (int i = 0; i < 3; ++i) p.drain_one();
+    p.go("next");
+    auto queued = p.queued_payloads();
+    for (int i = 0; i < 36; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire; for (int i = 0; i < (accept ? 3 : 0); ++i) { auto f = Panel::encode("fill"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const auto &s : queued) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (!accept) { auto f = Panel::encode("timeout~0"); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, accept ? "accepted page supersedes pending timeout" : "rejected page retains pending timeout");
+  }
+  {
     QueuePanel n;
     auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234");
     for (int i = 0; i < 29; ++i) n.send_display_command("required" + std::to_string(i));
