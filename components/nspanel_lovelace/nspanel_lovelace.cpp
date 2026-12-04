@@ -1490,7 +1490,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   crc_data[1] = static_cast<uint8_t>((crc >> 8) & 0xFF);
   this->write_array(crc_data.data(), 2);
   if (frame.picker_timeout && frame.timeout_generation == this->timeout_generation_) {
-    this->retire_sleep_commands_();
+    this->retire_sleep_commands_(true);
     this->esp_sleep_timeout_ms_ = 0;
     this->esp_sleep_handoff_pending_ = false;
     this->esp_sleep_cancel_pending_ = false;
@@ -1550,8 +1550,8 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
   return true;
 }
 
-void NSPanelLovelace::retire_sleep_commands_() {
-  this->direct_timeout_pending_ = false;
+void NSPanelLovelace::retire_sleep_commands_(bool preserve_pending_direct) {
+  if (!preserve_pending_direct) this->direct_timeout_pending_ = false;
   const auto size = this->command_queue_.size();
   this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
       [](const DisplayCommand &command) { return command.sleep_owned; }), this->command_queue_.end());

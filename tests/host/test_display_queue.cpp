@@ -12,6 +12,7 @@ struct QueuePanel : Panel {
   void tick() { check_time_(); }
   void drain_one() { process_display_command_queue_(); }
   bool optional(const std::string &value) { command_buffer_ = value; return send_buffered_command_(true); }
+  bool sleep_command(const std::string &value) { command_buffer_ = value; return send_buffered_command_(false, true); }
   void go(const std::string &uuid) { render_page_(uuid); }
   auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_, effect_picker_invalid_); }
   void set_marker() { popup_page_current_uuid_ = "old"; popup_is_input_select_ = true; effect_picker_invalid_ = true; esp_sleep_timeout_ms_ = 90000; esp_sleep_start_ms_ = 21; esp_sleep_handoff_pending_ = true; }
@@ -131,6 +132,36 @@ int main() {
     for (const auto &s : {opening[0], std::string("timeout~10")}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && std::get<3>(p.state()) == 0 && !std::get<5>(p.state()),
           "surviving A picker timeout retires old card handoff after B invalidation");
+  }
+  {
+    QueuePanel p;
+    auto a = p.create_entity("select.pending_a"); auto b = p.create_entity("select.pending_b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.pending_a", "options", "['A']");
+    p.on_entity_attribute_update_("select.pending_b", "options", "['B']");
+    p.set_display_timeout(70); p.drain_one(); p.tx.clear();
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    auto detail = p.queued_payloads()[0];
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    p.on_entity_attribute_update_("select.pending_b", "options", "['Changed']");
+    p.drain_one();
+    p.sleep_command("timeout~1");
+    for (int i = 0; i < 30; ++i) p.send_display_command("required" + std::to_string(i));
+    check(p.queued() == 32, "pending direct setup fills queue behind picker timeout");
+    p.set_display_timeout(80);
+    check(std::get<3>(p.state()) == 70000 && p.queued() == 32, "full queue defers direct timeout without changing card timer");
+    p.drain_one();
+    check(p.queued() == 30 && std::get<3>(p.state()) == 0, "picker timeout retires only old sleep work");
+    host_millis += 100; p.loop();
+    check(std::get<3>(p.state()) == 80000, "pending direct timeout retries and commits after picker submission");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : {detail, std::string("timeout~10")}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (int i = 0; i < 30; ++i) { auto f = Panel::encode("required" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto direct = Panel::encode("timeout~0"); wire.insert(wire.end(), direct.begin(), direct.end());
+    check(p.tx == wire, "pending direct retry preserves exact unrelated FIFO and omits old sleep handoff");
   }
   for (bool direct : {false, true}) {
     QueuePanel p;

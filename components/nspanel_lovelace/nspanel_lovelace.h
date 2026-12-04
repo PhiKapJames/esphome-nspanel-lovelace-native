@@ -327,7 +327,7 @@ protected:
   const std::string *try_replace_uuid_with_entity_id_(const std::string &internal_id);
   void process_command_(const std::string &message);
   bool send_buffered_command_(bool optional = false, bool sleep_owned = false, bool dim_owned = false, bool unlock_clear = false);
-  void retire_sleep_commands_();
+  void retire_sleep_commands_(bool preserve_pending_direct = false);
   bool admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear = false);
   void process_display_command_queue_();
   bool observe_picker_connection_();
