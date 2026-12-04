@@ -409,7 +409,7 @@ inline std::string color_temp_kelvin_slider(const StringT &min_value, const Stri
                                             const StringT &kelvin_value) {
   int min_k = 0, max_k = 0, kelvin = 0;
   if (!color_temp_kelvin_bounds(min_value, max_value, min_k, max_k)) return "disable";
-  if (!str_to_int(kelvin_value, kelvin)) return "disable";
+  if (!str_to_int(kelvin_value, kelvin) || kelvin <= 0) return "disable";
   const double clamped = std::clamp(static_cast<double>(kelvin),
                                     static_cast<double>(min_k),
                                     static_cast<double>(max_k));

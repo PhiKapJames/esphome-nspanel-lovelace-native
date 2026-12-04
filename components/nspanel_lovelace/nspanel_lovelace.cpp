@@ -1054,7 +1054,10 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
 
   auto &color_mode = entity->get_attribute(ha_attr_type::color_mode);
   psram_string color_temp = generic_type::disable;
-  if (contains_value(supported_modes, ha_attr_color_mode::color_temp)) {
+  int min_kelvin = 0, max_kelvin = 0;
+  if (contains_value(supported_modes, ha_attr_color_mode::color_temp) &&
+      color_temp_kelvin_bounds(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+                               entity->get_attribute(ha_attr_type::max_color_temp_kelvin), min_kelvin, max_kelvin)) {
     if (color_mode == ha_attr_color_mode::color_temp) {
       const auto slider = color_temp_kelvin_slider(
           entity->get_attribute(ha_attr_type::min_color_temp_kelvin),

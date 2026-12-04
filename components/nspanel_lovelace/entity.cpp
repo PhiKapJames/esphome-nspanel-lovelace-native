@@ -248,8 +248,10 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     slot.assign(std::to_string(scaled).c_str());
   } else if (attr == ha_attr_type::color_temp_kelvin) {
     int kelvin = 0;
-    if (!str_to_int(value, kelvin) || kelvin <= 0) return;
-    slot.assign(std::to_string(kelvin).c_str());
+    if (!str_to_int(value, kelvin) || kelvin <= 0)
+      slot.clear();
+    else
+      slot.assign(std::to_string(kelvin).c_str());
   } else if (attr == ha_attr_type::supported_color_modes ||
       attr == ha_attr_type::preset_modes ||
       attr == ha_attr_type::swing_modes ||
