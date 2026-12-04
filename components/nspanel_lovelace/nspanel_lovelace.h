@@ -349,7 +349,7 @@ protected:
   void render_popup_page_(const std::string &detail, const std::string &internal_id);
   bool render_popup_page_update_(StatefulPageItem *entity, bool opening = false, bool input_select = false);
   void render_light_detail_update_(StatefulPageItem *entity);
-  bool render_timer_detail_update_(StatefulPageItem *item);
+  bool render_timer_detail_update_(StatefulPageItem *item, bool fallback = true);
   void render_cover_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(Entity *entity, const std::string &uuid = "");

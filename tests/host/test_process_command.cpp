@@ -716,9 +716,9 @@ static void test_details() {
     panel.command_buffer_ = "stale";
     panel.popup_page_current_uuid_ = "timer";
     const bool rendered = panel.render_popup_page_update_(&popup, true);
-    check(!rendered && display == std::vector<std::string>{"current page"} &&
-          !panel.interval && panel.command_buffer_.empty() && panel.popup_page_current_uuid_.empty(),
-          std::string("timer fallback without stale output: ") + bad);
+    check(!rendered && display.empty() &&
+          !panel.interval && panel.command_buffer_.empty() && panel.popup_page_current_uuid_ == "timer",
+          std::string("invalid timer opening leaves existing popup intact: ") + bad);
   }
   timer->set_attribute(ha_attr_type::duration, "1:02:03");
   display.clear();

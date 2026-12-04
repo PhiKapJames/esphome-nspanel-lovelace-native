@@ -737,10 +737,6 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     const std::string &heading, const std::string &message, uint16_t timeout,
     const std::string &btn1_text, const std::string &btn2_text) {
 
-  this->command_buffer_.assign("pageType")
-      .append(1, SEPARATOR).append("popupNotify");
-  this->send_buffered_command_();
-
   auto text_colour = std::to_string(65535U);
   this->command_buffer_
     .assign("entityUpdateDetail").append(1, SEPARATOR)
@@ -760,7 +756,8 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     // timeout
     .append(std::to_string(timeout));
 
-  this->send_buffered_command_();
+  this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_});
+  this->command_buffer_.clear();
 }
 
 StatefulPageItem *NSPanelLovelace::get_current_page_item_(const std::string &uuid) {
@@ -780,11 +777,14 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (detail != "popupThermo" || !page->is_type(page_type::cardThermo)) return;
     auto entity = static_cast<ThermoCard *>(page)->get_thermo_entity();
     if (!entity->is_type(entity_type::climate) || entity->get_entity_id() != internal_id) return;
+    this->render_climate_detail_update_(entity);
+    const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
+    this->command_buffer_.clear();
+    if (!admitted) return;
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
-    this->render_climate_detail_update_(entity);
-    this->send_buffered_command_();
-    this->set_display_timeout(10);
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_timeout_ms_ = 0;
     return;
   }
 
@@ -806,7 +806,8 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
   this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
-  if (!timer) this->set_display_timeout(10);
+  this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_timeout_ms_ = 0;
 }
 
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
@@ -817,14 +818,7 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
   } else if (item->is_type(entity_type::light)) {
     this->render_light_detail_update_(item);
   } else if (item->is_type(entity_type::timer)) {
-    if (!this->render_timer_detail_update_(item)) return false;
-    if (opening) {
-      auto timer_command = std::move(this->command_buffer_);
-      this->set_display_timeout(30);
-      this->command_buffer_ = std::move(timer_command);
-      // v4.3.3 resets the TFT's inactivity counter on every detail packet.
-      // Send a snapshot, not periodic countdown redraws; local touches are TFT-only.
-    }
+    if (!this->render_timer_detail_update_(item, !opening)) return false;
   } else if (item->is_type(entity_type::cover)) {
     this->render_cover_detail_update_(item);
   } else if (item->is_type(entity_type::climate)) {
@@ -835,7 +829,12 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
     return false;
   }
 
-  return this->send_buffered_command_(!opening);
+  if (!opening) return this->send_buffered_command_(true);
+  const bool timer = item->is_type(entity_type::timer);
+  const bool admitted = timer ? this->admit_display_batch_({"timeout~30", this->command_buffer_}) :
+      this->admit_display_batch_({this->command_buffer_, "timeout~10"});
+  this->command_buffer_.clear();
+  return admitted;
 }
 
 // entityUpdateDetail~{entity_id}~{pos}~{pos_translation}: {pos_status}~{pos_translation}~{icon_id}~{icon_up}~{icon_stop}~{icon_down}~{icon_up_status}~{icon_stop_status}~{icon_down_status}~{textTilt}~{iconTiltLeft}~{iconTiltStop}~{iconTiltRight}~{iconTiltLeftStatus}~{iconTiltStopStatus}~{iconTiltRightStatus}~{tilt_pos}"
@@ -1055,7 +1054,7 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
 }
 
 // entityUpdateDetail~{entity_id}~~{icon_color}~{entity_id}~{min_remaining}~{sec_remaining}~{editable}~{action1}~{action2}~{action3}~{label1}~{label2}~{label3}
-bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
+bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item, bool fallback) {
   if (item == nullptr) return false;
 
   auto &state = item->get_state();
@@ -1114,7 +1113,7 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
 #endif
   if (!render) {
     this->command_buffer_.clear();
-    this->render_current_page_();
+    if (fallback) this->render_current_page_();
     return false;
   }
 

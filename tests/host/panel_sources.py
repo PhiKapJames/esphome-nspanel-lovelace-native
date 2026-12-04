@@ -45,6 +45,8 @@ if constants:
 (out / 'host_panel.inc').write_text('\n\n'.join(extracted))
 page_pattern = r'^([^\n]*\bNSPanelLovelace::(?:render_page_|render_page_batch_|render_current_page_|render_item_update_)\([^\n]*\n.*?^})'
 page_methods = re.findall(page_pattern, source, re.M | re.S)
+popup_pattern = r'^([^\n]*\bNSPanelLovelace::(?:render_popup_notify_page_|render_climate_detail_update_)\([^\n]*\n.*?^})'
+page_methods += re.findall(popup_pattern, source, re.M | re.S)
 (out / 'host_pages.inc').write_text('\n\n'.join(page_methods))
 queue = re.search(r'void NSPanelLovelace::process_display_command_queue_\(\).*?^}', source, re.M | re.S)
 buffered = re.search(r'bool NSPanelLovelace::send_buffered_command_\(.*?^}', source, re.M | re.S)

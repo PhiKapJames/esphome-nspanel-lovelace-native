@@ -211,14 +211,17 @@ void NSPanelLovelace::render_current_page_() { popup_page_current_uuid_.clear();
 #endif
 void NSPanelLovelace::dump_config() {}
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}
+#ifndef HOST_REAL_PAGES
 void NSPanelLovelace::render_popup_notify_page_(const std::string &, const std::string &,
     const std::string &, uint16_t, const std::string &, const std::string &) {}
 void NSPanelLovelace::render_climate_detail_update_(Entity *, const std::string &) {}
 void NSPanelLovelace::render_climate_detail_update_(StatefulPageItem *) {}
+#endif
 #ifdef HOST_REAL_QUEUE
 #define ESP_LOGVV(...) ((void)0)
 #include "host_queue.inc"
 #else
+bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) { for (const auto &command : commands) display.push_back(command); return true; }
 bool NSPanelLovelace::send_buffered_command_(bool) {
   if (!command_buffer_.empty()) { display.push_back(command_buffer_); command_buffer_.clear(); }
   return true;

@@ -9,12 +9,14 @@ struct QueuePanel : Panel {
   size_t queued() const { return command_queue_.size(); }
   bool optional(const std::string &value) { command_buffer_ = value; return send_buffered_command_(true); }
   void go(const std::string &uuid) { render_page_(uuid); }
-  auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_); }
-  void set_marker() { popup_page_current_uuid_ = "old"; popup_is_input_select_ = true; esp_sleep_timeout_ms_ = 90000; esp_sleep_start_ms_ = 21; esp_sleep_handoff_pending_ = true; }
+  auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_, effect_picker_invalid_); }
+  void set_marker() { popup_page_current_uuid_ = "old"; popup_is_input_select_ = true; effect_picker_invalid_ = true; esp_sleep_timeout_ms_ = 90000; esp_sleep_start_ms_ = 21; esp_sleep_handoff_pending_ = true; }
   void go(render_page_option option) { render_page_(option); }
   void redraw() { render_current_page_(); }
   void event(const std::string &payload) { process_command_(payload); }
   void refresh() { force_current_page_update_ = true; }
+  void notify() { render_popup_notify_page_("", "", "alarm"); }
+  bool invalid() const { return effect_picker_invalid_; }
   bool force() const { return force_current_page_update_; }
   void bookmark(render_page_option option, size_t index) { page_mgr_.bookmark_page((uint8_t) option, index); }
   std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
@@ -180,7 +182,7 @@ int main() {
   while (picker.queued() < 32) picker.send_display_command("filler");
   auto picker_state = picker.state();
   picker.on_entity_attribute_update_("light.test", "effect_list", "['New','Changed']");
-  check(picker.state() == picker_state && picker.timeouts.count("btnpr") == 0, "rejected picker close retains ownership and cancels effect repeat");
+  check(std::get<0>(picker.state()) == std::get<0>(picker_state) && std::get<1>(picker.state()) == std::get<1>(picker_state) && std::get<2>(picker.state()) == std::get<2>(picker_state) && picker.invalid() && picker.timeouts.count("btnpr") == 0, "rejected picker close retains ownership and cancels effect repeat");
   calls.clear();
   picker.event("event,buttonPress2,uuid.light,mode-light,0");
   picker.run_timeout();
@@ -203,5 +205,54 @@ int main() {
   calls.clear();
   picker.event("event,buttonPress2,uuid.light,mode-light,0");
   check(calls.size() == 1 && calls.front().data.at("effect") == "New", "fresh picker opening permits new effect selection");
+  for (int slots : {1, 2}) {
+    QueuePanel detail;
+    auto entity = detail.create_entity("light.test");
+    detail.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("light", entity));
+    detail.set_marker();
+    for (int i = 0; i < 32 - slots; ++i) detail.send_display_command("old" + std::to_string(i));
+    auto before_state = detail.state(); auto before_queue = detail.queued_payloads();
+    detail.event("event,pageOpenDetail,popupLight,uuid.light");
+    auto out = detail.queued_payloads();
+    if (slots == 1) check(out == before_queue && detail.state() == before_state, "UUID popup rejects atomically one slot short");
+    else check(out.size() == 32 && out[30].find("entityUpdateDetail~") == 0 && out[31] == "timeout~10" && std::get<1>(detail.state()) == "light" && !detail.invalid() && std::get<3>(detail.state()) == 0 && !std::get<5>(detail.state()), "UUID popup exact fit preserves wire order and commits ownership");
+    QueuePanel timer;
+    auto e = timer.create_entity("timer.test"); e->set_state("idle"); e->set_attribute(ha_attr_type::duration, "1:02:03");
+    timer.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("timer", e));
+    timer.set_marker();
+    for (int i = 0; i < 32 - slots; ++i) timer.send_display_command("old" + std::to_string(i));
+    before_state = timer.state(); before_queue = timer.queued_payloads();
+    timer.event("event,pageOpenDetail,popupTimer,uuid.timer"); out = timer.queued_payloads();
+    if (slots == 1) check(out == before_queue && timer.state() == before_state, "timer rejects atomically one slot short");
+    else check(out.size() == 32 && out[30] == "timeout~30" && out[31].find("entityUpdateDetail~") == 0 && std::get<1>(timer.state()) == "timer" && !timer.invalid() && std::get<3>(timer.state()) == 0 && !std::get<5>(timer.state()), "timer exact fit preserves wire order and commits ownership");
+    QueuePanel thermo;
+    auto climate = thermo.create_entity("climate.test"); thermo.create_page<ThermoCard>("p", climate);
+    thermo.set_marker();
+    for (int i = 0; i < 32 - slots; ++i) thermo.send_display_command("old" + std::to_string(i));
+    before_state = thermo.state(); before_queue = thermo.queued_payloads();
+    thermo.event("event,pageOpenDetail,popupThermo,climate.test"); out = thermo.queued_payloads();
+    if (slots == 1) check(out == before_queue && thermo.state() == before_state, "thermo rejects atomically one slot short");
+    else check(out.size() == 32 && out[30].find("entityUpdateDetail~") == 0 && out[31] == "timeout~10" && std::get<1>(thermo.state()).empty() && !std::get<2>(thermo.state()) && std::get<3>(thermo.state()) == 0 && !std::get<5>(thermo.state()), "thermo exact fit preserves wire order and commits ownership");
+    QueuePanel alarm; alarm.set_marker();
+    for (int i = 0; i < 32 - slots; ++i) alarm.send_display_command("old" + std::to_string(i));
+    before_state = alarm.state(); before_queue = alarm.queued_payloads(); alarm.notify(); out = alarm.queued_payloads();
+    if (slots == 1) check(out == before_queue && alarm.state() == before_state, "alarm notification rejects atomically one slot short");
+    else check(out.size() == 32 && out[30] == "pageType~popupNotify" && out[31].find("entityUpdateDetail~") == 0 && alarm.state() == before_state, "alarm notification exact fit preserves wire order");
+    if (slots == 2) {
+      for (QueuePanel *panel : {&detail, &timer, &thermo, &alarm}) {
+        auto payloads = panel->queued_payloads();
+        std::vector<uint8_t> wire;
+        for (const auto &payload : payloads) { auto frame = Panel::encode(payload); wire.insert(wire.end(), frame.begin(), frame.end()); }
+        for (int i = 0; i < 32; ++i) { host_millis += 100; panel->loop(); }
+        check(panel->tx == wire, "popup batch drains in FIFO order with framed UART");
+      }
+    }
+  }
+  QueuePanel invalid_timer;
+  auto bad_timer = invalid_timer.create_entity("timer.test"); bad_timer->set_state("idle"); bad_timer->set_attribute(ha_attr_type::duration, "bad");
+  invalid_timer.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("timer", bad_timer));
+  invalid_timer.set_marker(); auto invalid_state = invalid_timer.state();
+  invalid_timer.event("event,pageOpenDetail,popupTimer,uuid.timer");
+  check(invalid_timer.queued() == 0 && invalid_timer.state() == invalid_state, "invalid timer data cannot partially open");
   return failures ? 1 : 0;
 }
