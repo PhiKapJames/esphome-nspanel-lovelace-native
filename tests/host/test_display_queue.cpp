@@ -19,6 +19,7 @@ struct QueuePanel : Panel {
   void redraw() { render_current_page_(); }
   void event(const std::string &payload) { process_command_(payload); }
   void refresh() { force_current_page_update_ = true; }
+  bool refresh_picker(const std::string &uuid) { return render_popup_page_update_(get_current_page_item_(uuid), false, true); }
   void notify() { render_popup_notify_page_("", "", "alarm"); }
   bool invalid() const { return effect_picker_invalid_; }
   void pending_cancel() { esp_sleep_timeout_ms_ = 70000; esp_sleep_start_ms_ = millis(); esp_sleep_handoff_pending_ = true; esp_sleep_cancel_pending_ = true; }
@@ -81,6 +82,79 @@ int main() {
     for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire, "invalidated picker pair retires without removing unrelated identical timeout or reordering FIFO");
     check(std::get<3>(p.state()) == 70000, "invalidated picker never takes card timer ownership");
+  }
+  for (bool loss : {false, true}) {
+    QueuePanel p;
+    auto entity = p.create_entity("select.refresh");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.refresh", "options", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    p.drain_one(); p.drain_one(); p.tx.clear();
+    p.send_display_command("before");
+    check(p.refresh_picker("choice"), "routine picker refresh admitted");
+    p.send_display_command("after");
+    if (loss) { server.state_subscribed = false; p.drain_one(); server.state_subscribed = true; }
+    else p.on_entity_attribute_update_("select.refresh", "options", "['New']");
+    while (p.queued()) p.drain_one();
+    auto wire = Panel::encode("before"); auto after = Panel::encode("after"); wire.insert(wire.end(), after.begin(), after.end());
+    check(p.tx == wire, "invalidated routine picker refresh retires with unrelated FIFO intact");
+  }
+  {
+    QueuePanel p;
+    auto entity = p.create_entity("select.full");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.full", "options", "['Old']");
+    for (int i = 0; i < 32; ++i) p.send_display_command("keep" + std::to_string(i));
+    check(!p.refresh_picker("choice"), "full queue rejects routine picker refresh");
+    p.on_entity_attribute_update_("select.full", "options", "['New']");
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("keep" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    while (p.queued()) p.drain_one();
+    check(p.tx == wire, "rejected refresh never tags a previously admitted frame");
+  }
+  {
+    QueuePanel p;
+    auto a = p.create_entity("select.a"); auto b = p.create_entity("select.b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.a", "options", "['A']");
+    p.on_entity_attribute_update_("select.b", "options", "['B']");
+    p.set_display_timeout(70); p.drain_one(); p.tx.clear();
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    auto opening = p.queued_payloads();
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    host_millis += 70001; p.loop();
+    p.on_entity_attribute_update_("select.b", "options", "['Changed']");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : {opening[0], std::string("timeout~10")}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && std::get<3>(p.state()) == 0 && !std::get<5>(p.state()),
+          "surviving A picker timeout retires old card handoff after B invalidation");
+  }
+  for (bool direct : {false, true}) {
+    QueuePanel p;
+    auto a = p.create_entity("select.fence_a"); auto b = p.create_entity("select.fence_b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.create_page<EntitiesCard>("next", "Next", 0)->set_sleep_timeout(90);
+    p.on_entity_attribute_update_("select.fence_a", "options", "['A']");
+    p.on_entity_attribute_update_("select.fence_b", "options", "['B']");
+    p.set_display_timeout(70); p.drain_one(); p.tx.clear();
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    auto opening = p.queued_payloads();
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    p.on_entity_attribute_update_("select.fence_b", "options", "['Changed']");
+    if (direct) p.set_display_timeout(80); else p.go("next");
+    auto expected = p.queued_payloads();
+    check(expected.size() >= 3 && expected[0] == opening[0] && expected[1] == "timeout~10",
+          "new timeout owner retains earlier surviving picker FIFO");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : expected) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire && std::get<3>(p.state()) == (direct ? 80000U : 90000U),
+          "newer direct or card timeout fences surviving picker takeover with exact FIFO wire");
   }
   for (bool direct : {false, true}) {
     QueuePanel p;

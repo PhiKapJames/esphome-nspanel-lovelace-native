@@ -904,7 +904,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     }
   }
   this->lifecycle_screensaver_due_ = false;
-  ++this->timeout_generation_;
+  if (!input_select) ++this->timeout_generation_;
   if (input_select && this->command_queue_.size() >= 2) {
     auto &timeout = this->command_queue_.back();
     timeout.picker_timeout = true;
@@ -940,7 +940,13 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
     return false;
   }
 
-  if (!opening) return this->send_buffered_command_(true);
+  if (!opening) {
+    const bool has_payload = !this->command_buffer_.empty();
+    const bool admitted = this->send_buffered_command_(true);
+    if (admitted && has_payload && input_select && !this->command_queue_.empty())
+      this->command_queue_.back().picker_entity = item->get_entity();
+    return admitted;
+  }
   const bool timer = item->is_type(entity_type::timer);
   const bool admitted = timer ? this->admit_display_batch_({"timeout~30", this->command_buffer_}) :
       this->admit_display_batch_({this->command_buffer_, "timeout~10"});
