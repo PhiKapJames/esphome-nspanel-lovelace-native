@@ -19,6 +19,16 @@ The [basic example](../examples/basic-example.yaml) tries the upload up to **3 t
 
 An interrupted upload can leave the display blank until it is flashed again. Toggle the `Screen Power` switch off and on, then upload again to recover it.
 
+## Hardened upload (opt-in)
+
+Set `tft_upload_hardened: true` on the component to enable hardened upload checks:
+
+- requires an `https://` TFT URL
+- uses the ESP-IDF certificate bundle (no silent insecure TLS fallback)
+- preflights HTTP range support before putting the display in upload mode
+- requires HTTP 206 responses for range requests
+- rejects out-of-range resume offsets reported by the display
+
 ## Build variants
 
 The component can be compiled without upload support (`USE_NSPANEL_TFT_UPLOAD` disabled). CI covers that path; see [Development and CI](development.md). For the exact recipe, including the API actions that must be removed, see [Reducing firmware size](low-memory.md).

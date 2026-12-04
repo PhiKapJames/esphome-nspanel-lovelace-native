@@ -12,6 +12,9 @@
 
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+#include <esp_crt_bundle.h>
+#endif
 #include <cinttypes>
 
 #include "esphome/core/application.h"
@@ -57,6 +60,12 @@ static const char *const TAG = "nspanel_lovelace_upload";
 // }
 
 int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start) {
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  if (this->tft_size_ < 4096 || range_start >= this->tft_size_) {
+    ESP_LOGE(TAG, "Invalid upload range: start=%" PRIu32 " size=%zu", range_start, this->tft_size_);
+    return -1;
+  }
+#endif
   uint32_t range_size = this->tft_size_ - range_start;
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
   uint32_t range_end = ((this->upload_first_chunk_sent_ || this->tft_size_ < 4096) ? this->tft_size_ : 4096) - 1;
@@ -86,10 +95,22 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
   ESP_LOGD(TAG, "Fetch content length");
   const int chunk_size = esp_http_client_fetch_headers(http_client);
   ESP_LOGD(TAG, "content_length = %d", chunk_size);
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  const int status_code = esp_http_client_get_status_code(http_client);
+  if (status_code != 206) {
+    ESP_LOGE(TAG, "Hardened upload requires HTTP 206 Partial Content, got %d", status_code);
+    return -1;
+  }
   if (chunk_size <= 0) {
     ESP_LOGE(TAG, "Failed to get chunk's content length: %d", chunk_size);
     return -1;
   }
+#else
+  if (chunk_size <= 0) {
+    ESP_LOGE(TAG, "Failed to get chunk's content length: %d", chunk_size);
+    return -1;
+  }
+#endif
 
   // Allocate the buffer dynamically
   ExternalRAMAllocator<uint8_t> allocator(ExternalRAMAllocator<uint8_t>::ALLOW_FAILURE);
@@ -172,21 +193,21 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
           result += static_cast<uint8_t>(recv_string[j + 1]) << (8 * j);
         }
         if (result > 0) {
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+          if (result >= this->tft_size_) {
+            ESP_LOGE(TAG, "Nextion requested out-of-range offset %" PRIu32, result);
+            allocator.deallocate(buffer, 4096);
+            buffer = nullptr;
+            return -1;
+          }
+#endif
           ESP_LOGI(TAG, "Nextion reported new range %" PRIu32, result);
           this->content_length_ = this->tft_size_ - result;
           range_start = result;
-          
-          // Because the TFT requested a new upload start point, close the HTTP connection
-          // and start a new HTTP request with the updated Range header.
           esp_http_client_close(http_client);
-          char range_header[32];
-          sprintf(range_header, "bytes=%" PRIu32 "-%zu", range_start, this->tft_size_);
-          ESP_LOGD(TAG, "Requesting range: %s", range_header);
-          esp_http_client_set_header(http_client, "Range", range_header);
         } else {
           range_start = range_end + 1;
         }
-        // Deallocate buffer
         allocator.deallocate(buffer, 4096);
         buffer = nullptr;
         return range_end + 1;
@@ -295,10 +316,19 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   // Define the configuration for the HTTP client
   ESP_LOGD(TAG, "Initializing HTTP client");
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  if (url.rfind("https://", 0) != 0) {
+    ESP_LOGE(TAG, "Hardened TFT upload requires https:// URL");
+    return this->upload_end_(false);
+  }
+#endif
   esp_http_client_config_t config = {};
   config.url = url.c_str();
   // config.host = nullptr;
   config.cert_pem = nullptr;
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  config.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
   config.method = HTTP_METHOD_HEAD;
   // Under the 5 s task watchdog: a longer wait on a stalled or unreachable server reboots the ESP mid-upload
   // instead of failing the read, which the chunk loop retries
@@ -351,6 +381,34 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     ESP_LOGD(TAG, "File size check passed. Proceeding...");
   }
   this->content_length_ = this->tft_size_;
+
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  // Preflight: verify server supports range requests before putting display into upload mode.
+  esp_http_client_set_method(http_client, HTTP_METHOD_GET);
+  esp_http_client_set_header(http_client, "Range", "bytes=0-0");
+  err = esp_http_client_open(http_client, 0);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Hardened preflight failed to open: %s", esp_err_to_name(err));
+    esp_http_client_close(http_client);
+    esp_http_client_cleanup(http_client);
+    return this->upload_end_(false);
+  }
+  const int preflight_len = esp_http_client_fetch_headers(http_client);
+  const int preflight_status = esp_http_client_get_status_code(http_client);
+  if (preflight_status != 206 || preflight_len < 0) {
+    ESP_LOGE(TAG, "Hardened preflight expected HTTP 206 with range support, got %d len %d",
+             preflight_status, preflight_len);
+    esp_http_client_close(http_client);
+    esp_http_client_cleanup(http_client);
+    return this->upload_end_(false);
+  }
+  // Drain the single-byte probe body.
+  uint8_t probe_byte = 0;
+  esp_http_client_read(http_client, reinterpret_cast<char *>(&probe_byte), 1);
+  esp_http_client_close(http_client);
+  esp_http_client_delete_header(http_client, "Range");
+  ESP_LOGD(TAG, "Hardened preflight OK");
+#endif
 
   // The Nextion will ignore the upload command if it is sleeping
   ESP_LOGD(TAG, "Wake-up Nextion");
