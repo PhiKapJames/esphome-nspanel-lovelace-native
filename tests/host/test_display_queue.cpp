@@ -46,7 +46,7 @@ int main() {
     for (int i = 0; i < 31; ++i) n.send_display_command("filler");
     auto fire = [&]() { auto it = n.timeouts.begin(); if (it != n.timeouts.end()) { auto fn = it->second; n.timeouts.erase(it); fn(); } };
     fire();
-    check(n.queued() == 32 && n.timeouts.size() == 1, "full queue defers dismissal with one retry");
+    check(n.queued() == 32, "full queue defers dismissal");
     for (int i = 0; i < 3; ++i) { host_millis += 100; n.loop(); }
     fire();
     std::string paint; screen->render(paint);
@@ -59,13 +59,25 @@ int main() {
   }
   {
     QueuePanel n;
-    n.create_page<Screensaver>("screen");
+    auto screen = n.create_page<Screensaver>("screen");
+    n.create_page<EntitiesCard>("other", "Other", 0);
     n.notify_on_screensaver("bounded", "message", 100);
     for (int i = 0; i < 31; ++i) n.send_display_command("filler");
-    for (int i = 0; i < 40 && !n.timeouts.empty(); ++i) {
-      auto it = n.timeouts.begin(); auto fn = it->second; n.timeouts.erase(it); fn();
+    n.notify_on_screensaver("rejected", "message", 0);
+    n.go("other");
+    check(std::get<0>(n.state()) == 0, "rejected page transition leaves screensaver active");
+    for (int i = 0; i < 40; ++i) {
+      auto it = n.timeouts.begin();
+      if (it != n.timeouts.end()) { auto fn = it->second; n.timeouts.erase(it); fn(); }
+      host_millis += 100;
     }
-    check(n.timeouts.empty() && n.queued() == 32, "dismissal retries stop at bounded limit without queue growth");
+    check(n.queued() == 32, "long saturation and rejected replacement preserve bounded queue");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> expected = Panel::encode("notify~bounded~message");
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("filler"); expected.insert(expected.end(), f.begin(), f.end()); }
+    std::string paint; screen->render(paint);
+    for (const std::string &s : {std::string("pageType~screensaver"), std::string("timeout~20"), paint}) { auto f = Panel::encode(s); expected.insert(expected.end(), f.begin(), f.end()); }
+    check(n.tx == expected && n.queued() == 0, "long saturation and rejected replacement yield exactly one framed dismissal");
   }
   {
     QueuePanel n;
@@ -89,6 +101,26 @@ int main() {
     std::vector<uint8_t> expected = a;
     for (auto &s : before) { auto f = Panel::encode(s); expected.insert(expected.end(), f.begin(), f.end()); }
     check(n.tx == expected, "page exit emits only queued framed commands");
+  }
+  {
+    QueuePanel n;
+    auto screen = n.create_page<Screensaver>("screen");
+    auto other = n.create_page<EntitiesCard>("other", "Other", 0);
+    n.notify_on_screensaver("old", "message", 100);
+    auto stale = n.timeouts.begin()->second;
+    n.go("other");
+    n.go("screen");
+    n.notify_on_screensaver("new", "message", 0);
+    stale();
+    for (int i = 0; i < 15; ++i) { host_millis += 100; n.loop(); }
+    std::string screen_paint, other_paint; screen->render(screen_paint); other->render(other_paint);
+    std::vector<uint8_t> wire;
+    for (const std::string &s : {std::string("notify~old~message"), std::string("pageType~cardEntities"),
+         std::string("timeout~0"), other_paint, std::string("pageType~screensaver"),
+         std::string("timeout~20"), screen_paint, std::string("notify~new~message")}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(n.tx == wire && n.queued() == 0, "stale callback after exit and reentry cannot dismiss new notification");
   }
   {
     QueuePanel clock_panel;

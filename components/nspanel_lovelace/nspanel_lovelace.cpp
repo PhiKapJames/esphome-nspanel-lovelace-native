@@ -392,6 +392,8 @@ void NSPanelLovelace::loop() {
     }
   }
 
+  if (this->screensaver_dismissal_due_) this->dismiss_screensaver_notification_();
+
   // Throttle command processing to avoid flooding the display with commands
   if ((millis() - this->command_last_sent_) > COMMAND_COOLDOWN) {
     this->process_display_command_queue_();
@@ -701,6 +703,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   if (!this->admit_display_batch_(commands)) return false;
   if (page != this->page_mgr_.current_page()) {
     ++this->screensaver_notification_generation_;
+    this->screensaver_dismissal_due_ = false;
     this->cancel_timeout("screensaver_notify");
   }
   this->retire_sleep_commands_();
@@ -1374,6 +1377,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   if (this->command_queue_.empty()) return;
   this->command_buffer_.assign(this->command_queue_.front().payload);
   this->command_queue_.pop_front();
+  ++this->display_queue_revision_;
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());
   std::array<uint8_t, 4> crc_data = {
@@ -1414,13 +1418,16 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned) {
     this->command_queue_.erase(it);
   }
   this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned});
+  ++this->display_queue_revision_;
   this->command_buffer_.clear();
   return true;
 }
 
 void NSPanelLovelace::retire_sleep_commands_() {
+  const auto size = this->command_queue_.size();
   this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
       [](const DisplayCommand &command) { return command.sleep_owned; }), this->command_queue_.end());
+  if (this->command_queue_.size() != size) ++this->display_queue_revision_;
 }
 
 bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) {
@@ -1439,6 +1446,7 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
     else ++it;
   }
   for (const auto &command : commands) this->command_queue_.push_back({command, false});
+  if (!commands.empty()) ++this->display_queue_revision_;
   return true;
 }
 
@@ -1457,24 +1465,27 @@ void NSPanelLovelace::notify_on_screensaver(
       .append(message))) return;
 
   const auto generation = ++this->screensaver_notification_generation_;
+  this->screensaver_dismissal_due_ = false;
   this->cancel_timeout("screensaver_notify");
   if (timeout_ms > 0) {
     this->set_timeout("screensaver_notify", timeout_ms, [this, generation]() {
-      this->dismiss_screensaver_notification_(generation, 0);
+      if (generation != this->screensaver_notification_generation_) return;
+      this->screensaver_dismissal_due_ = true;
+      this->screensaver_dismissal_checked_revision_ = this->display_queue_revision_ - 1;
     });
   }
 }
 
-void NSPanelLovelace::dismiss_screensaver_notification_(uint32_t generation, uint8_t attempts) {
-  if (generation != this->screensaver_notification_generation_) return;
+void NSPanelLovelace::dismiss_screensaver_notification_() {
   auto page = this->page_mgr_.current_page();
   if (!page || !page->is_type(page_type::screensaver)) return;
-  if (this->render_page_batch_(page)) return;
-  if (attempts < 32) {
-    this->set_timeout("screensaver_notify", 100, [this, generation, attempts]() {
-      this->dismiss_screensaver_notification_(generation, attempts + 1);
-    });
-  }
+  if (this->screensaver_dismissal_checked_revision_ == this->display_queue_revision_) return;
+  this->screensaver_dismissal_checked_revision_ = this->display_queue_revision_;
+  size_t capacity = 32 - this->command_queue_.size();
+  for (const auto &command : this->command_queue_) if (command.optional) ++capacity;
+  auto *screensaver = static_cast<Screensaver *>(page);
+  if (capacity < (screensaver->should_render_status_update() ? 4U : 3U)) return;
+  if (this->render_page_batch_(page)) this->screensaver_dismissal_due_ = false;
 }
 
 bool NSPanelLovelace::send_display_command(const std::string &command) {
