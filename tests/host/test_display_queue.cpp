@@ -29,6 +29,30 @@ struct QueuePanel : Panel {
 };
 
 int main() {
+  for (bool media : {false, true}) {
+    QueuePanel p;
+    const std::string id = media ? "media_player.startup" : "select.startup";
+    const std::string attr = media ? "source_list" : "options";
+    const std::string mode = media ? "mode-media_player" : "mode-select";
+    auto entity = p.create_entity(id);
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("startup", entity));
+    p.on_entity_attribute_update_(id, attr, "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.startup");
+    p.on_entity_attribute_update_(id, attr, "['New, value']");
+    calls.clear();
+    p.event("event,buttonPress2,uuid.startup," + mode + ",0");
+    check(calls.empty(), media ? "startup media UUID tap waits for submitted picker" : "startup select UUID tap waits for submitted picker");
+    p.drain_one(); p.drain_one();
+    calls.clear();
+    p.event("event,buttonPress2,uuid.startup," + mode + ",0");
+    check(calls.empty(), media ? "stale submitted media picker rejects tap" : "stale submitted select picker rejects tap");
+    p.event("event,pageOpenDetail,popupInSel,uuid.startup");
+    p.drain_one(); p.drain_one();
+    p.event("event,buttonPress2,uuid.startup," + mode + ",0");
+    check(calls.size() == 1 && calls[0].action == (media ? "media_player.select_source" : "select.select_option") &&
+          calls[0].data.at(media ? "source" : "option") == "New, value",
+          media ? "fresh submitted media picker selects exact value" : "fresh submitted select picker selects exact value");
+  }
   {
     QueuePanel p;
     auto a = p.create_entity("select.a");

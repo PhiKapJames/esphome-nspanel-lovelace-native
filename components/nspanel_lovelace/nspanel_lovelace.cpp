@@ -1913,8 +1913,8 @@ void NSPanelLovelace::process_button_press_(
   const bool indexed_press = button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
       button_type == button_type::modeMediaPlayer;
   if (entity_type == entity_type::uuid) {
-    if (indexed_press && this->submitted_popup_known_) {
-      if (this->submitted_picker_entity_ == nullptr || internal_id != "uuid." + this->submitted_picker_uuid_ ||
+    if (indexed_press) {
+      if (!this->submitted_popup_known_ || this->submitted_picker_entity_ == nullptr || internal_id != "uuid." + this->submitted_picker_uuid_ ||
           this->submitted_picker_invalid_) return;
       entity_id = this->submitted_picker_entity_->get_entity_id();
       entity_type = get_entity_type(entity_id);
