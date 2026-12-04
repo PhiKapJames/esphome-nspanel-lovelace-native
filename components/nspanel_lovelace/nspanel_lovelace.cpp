@@ -1390,6 +1390,14 @@ void NSPanelLovelace::send_nextion_command_(const std::string &command) {
   this->write_array(to_send, sizeof(to_send));
 }
 
+static bool display_command_is_replaceable_(const std::string &cmd) {
+  return cmd.rfind("entityUpdateDetail", 0) == 0 ||
+         cmd.rfind("entityUpd", 0) == 0 ||
+         cmd.rfind("statusUpdate", 0) == 0 ||
+         cmd.rfind("weatherUpdate", 0) == 0 ||
+         cmd.rfind("itemUpd", 0) == 0;
+}
+
 void NSPanelLovelace::process_display_command_queue_() {
 #ifdef USE_NSPANEL_TFT_UPLOAD
   // don't execute custom commands when the screen is updating - UI updates could spoil the upload
@@ -1400,15 +1408,33 @@ void NSPanelLovelace::process_display_command_queue_() {
 
   // Store the command for later processing so the function can return quickly
   if (!this->command_buffer_.empty()) {
-    this->command_queue_.push(this->command_buffer_);
-    ESP_LOGVV(TAG, "Command queued (size: %u)", this->command_queue_.size());
+    static constexpr size_t COMMAND_QUEUE_MAX = 32;
+    if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
+      auto it = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
+                             [](const std::string &c) { return display_command_is_replaceable_(c); });
+      if (it != this->command_queue_.end()) {
+        ESP_LOGW(TAG, "Command queue full (%u), discarding replaceable refresh",
+                 static_cast<unsigned>(this->command_queue_.size()));
+        this->command_queue_.erase(it);
+      } else if (display_command_is_replaceable_(this->command_buffer_)) {
+        ESP_LOGW(TAG, "Command queue full (%u), discarding incoming replaceable refresh",
+                 static_cast<unsigned>(this->command_queue_.size()));
+        this->command_buffer_.clear();
+        return;
+      } else {
+        ESP_LOGW(TAG, "Command queue full (%u) with no replaceable refresh; keeping non-replaceable command",
+                 static_cast<unsigned>(this->command_queue_.size()));
+      }
+    }
+    this->command_queue_.push_back(this->command_buffer_);
+    ESP_LOGVV(TAG, "Command queued (size: %u)", static_cast<unsigned>(this->command_queue_.size()));
     this->command_buffer_.clear();
     return;
   } else if (!this->command_queue_.empty()) {
     // todo: can we use std::move? it changes the capacity of the buffer
     this->command_buffer_.assign(this->command_queue_.front());
-    this->command_queue_.pop();
-    ESP_LOGVV(TAG, "Command un-queued (size: %u)", this->command_queue_.size());
+    this->command_queue_.pop_front();
+    ESP_LOGVV(TAG, "Command un-queued (size: %u)", static_cast<unsigned>(this->command_queue_.size()));
   }
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());

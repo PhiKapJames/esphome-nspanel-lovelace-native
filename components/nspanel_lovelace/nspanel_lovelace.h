@@ -12,7 +12,7 @@
 #include <memory>
 #include <map>
 #include <optional>
-#include <queue>
+#include <deque>
 #include <stdint.h>
 #include <utility>
 #include <vector>
@@ -428,7 +428,7 @@ protected:
   std::string weather_entity_id_;
   std::string language_;
 
-  std::queue<std::string> command_queue_;
+  std::deque<std::string> command_queue_;
   unsigned long command_last_sent_ = 0;
 
   // Non-zero while an idle period longer than the TFT's 65 s limit is timed here.
