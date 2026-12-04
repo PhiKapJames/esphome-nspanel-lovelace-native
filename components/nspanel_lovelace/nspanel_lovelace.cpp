@@ -381,6 +381,8 @@ void NSPanelLovelace::loop() {
     this->esp_sleep_handoff_pending_ = this->send_buffered_command_(false, true);
   }
 
+  if (this->dim_pending_) this->set_display_dim();
+
   if (this->force_current_page_update_) {
     this->force_current_page_update_ = false;
     ESP_LOGD(TAG, "Render HA update");
@@ -489,7 +491,7 @@ void NSPanelLovelace::set_display_dim(uint8_t inactive, uint8_t active) {
     .append(esphome::to_string(6371)).append(2, SEPARATOR)
     .append(esphome::to_string(this->global_vertical_ui_ ? 1 : 0));
   
-  this->send_buffered_command_();
+  this->dim_pending_ = !this->send_buffered_command_(false, false, true);
 }
 
 bool NSPanelLovelace::process_data_() {
@@ -1401,8 +1403,14 @@ void NSPanelLovelace::process_display_command_queue_() {
   this->command_last_sent_ = millis();
 }
 
-bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned) {
+bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned) {
   if (this->command_buffer_.empty()) return true;
+  if (dim_owned) {
+    const auto size = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &command) { return command.dim_owned; }), this->command_queue_.end());
+    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+  }
   static constexpr size_t COMMAND_QUEUE_MAX = 32;
   if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
     auto it = this->command_queue_.end();
@@ -1417,7 +1425,7 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned) {
     }
     this->command_queue_.erase(it);
   }
-  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned});
+  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned});
   ++this->display_queue_revision_;
   this->command_buffer_.clear();
   return true;

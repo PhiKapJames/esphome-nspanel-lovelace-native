@@ -30,6 +30,51 @@ struct QueuePanel : Panel {
 int main() {
   {
     QueuePanel n;
+    n.create_page<EntitiesCard>("origin");
+    n.create_page<Screensaver>("screen");
+    n.bookmark(render_page_option::screensaver_page, 1);
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.event("event,startup,433,eu");
+    n.set_display_dim(25, 75);
+    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto frame = Panel::encode("dimmode~25~75~6371~~0"); wire.insert(wire.end(), frame.begin(), frame.end());
+    check(n.tx == wire && n.queued() == 0, "new dim supersedes rejected startup restore");
+  }
+  {
+    QueuePanel n;
+    n.set_display_dim(20, 80);
+    n.send_display_command("between");
+    n.set_display_dim(30, 70);
+    for (int i = 0; i < 4; ++i) { host_millis += 100; n.loop(); }
+    auto wire = Panel::encode("between");
+    auto frame = Panel::encode("dimmode~30~70~6371~~0"); wire.insert(wire.end(), frame.begin(), frame.end());
+    check(n.tx == wire && n.queued() == 0, "new dim supersedes admitted unsent dim without reordering other frames");
+  }
+  {
+    QueuePanel n;
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.set_display_dim(20, 80);
+    n.set_display_dim(30, 70);
+    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto f = Panel::encode("dimmode~30~70~6371~~0"); wire.insert(wire.end(), f.begin(), f.end());
+    check(n.tx == wire && n.queued() == 0, "rejected updates retry only latest dim");
+  }
+  {
+    QueuePanel n;
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.set_display_dim(20, 80);
+    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto f = Panel::encode("dimmode~20~80~6371~~0"); wire.insert(wire.end(), f.begin(), f.end());
+    check(n.tx == wire && n.queued() == 0, "rejected dim retries once after queue drains");
+  }
+  {
+    QueuePanel n;
     n.create_page<Screensaver>("screen");
     for (int i = 0; i < 32; ++i) n.send_display_command("filler");
     n.notify_on_screensaver("rejected", "message", 100);
@@ -200,7 +245,7 @@ int main() {
     for (int i = 0; i < 36; ++i) { host_millis += 100; invalid_startup.loop(); invalid_startup.interval(); }
     std::vector<uint8_t> wire;
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
-    for (const std::string s : {"date~Thursday, 01. January 1970", "time~00:00"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Thursday, 01. January 1970", "time~00:00", "dimmode~50~100~6371~~0"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(invalid_startup.tx == wire && invalid_startup.queued() == 0,
           "invalid RTC retries startup fallback once without periodic traffic");
   }
@@ -221,7 +266,7 @@ int main() {
     for (int i = 0; i < 34; ++i) { host_millis += 100; startup_clock.loop(); startup_clock.tick(); }
     std::vector<uint8_t> wire;
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
-    for (const std::string s : {"date~Wednesday, 01. January 2025", "date~Wednesday, 01. January 2025", "time~12:01"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Wednesday, 01. January 2025", "date~Wednesday, 01. January 2025", "time~12:01", "dimmode~50~100~6371~~0"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
     check(startup_clock.tx == wire, "startup rejection and subsequent sync supersede pending time");
   }
   QueuePanel p;
