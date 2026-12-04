@@ -232,7 +232,8 @@ void NSPanelLovelace::dismiss_screensaver_notification_() {}
 bool NSPanelLovelace::send_display_command(const std::string &command) { command_buffer_ = command; return send_buffered_command_(); }
 bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands) { for (const auto &command : commands) display.push_back(command); return true; }
 void NSPanelLovelace::retire_sleep_commands_() {}
-bool NSPanelLovelace::send_buffered_command_(bool, bool, bool) {
+bool NSPanelLovelace::send_buffered_command_(bool, bool, bool, bool unlock_clear) {
+  if (unlock_clear) { command_buffer_.clear(); display.emplace_back("tile update"); return true; }
   if (!command_buffer_.empty()) { display.push_back(command_buffer_); command_buffer_.clear(); }
   return true;
 }

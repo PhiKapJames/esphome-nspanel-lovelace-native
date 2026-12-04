@@ -326,7 +326,7 @@ protected:
   bool process_data_();
   const std::string *try_replace_uuid_with_entity_id_(const std::string &internal_id);
   void process_command_(const std::string &message);
-  bool send_buffered_command_(bool optional = false, bool sleep_owned = false, bool dim_owned = false);
+  bool send_buffered_command_(bool optional = false, bool sleep_owned = false, bool dim_owned = false, bool unlock_clear = false);
   void retire_sleep_commands_();
   bool admit_display_batch_(const std::vector<std::string> &commands);
   void process_display_command_queue_();
@@ -434,8 +434,9 @@ protected:
   std::string weather_entity_id_;
   std::string language_;
 
-  struct DisplayCommand { std::string payload; bool optional; bool sleep_owned = false; bool dim_owned = false; };
+  struct DisplayCommand { std::string payload; bool optional; bool sleep_owned = false; bool dim_owned = false; bool unlock_clear = false; };
   bool dim_pending_{false};
+  bool unlock_clear_pending_{false};
   std::deque<DisplayCommand> command_queue_;
   unsigned long command_last_sent_ = 0;
 

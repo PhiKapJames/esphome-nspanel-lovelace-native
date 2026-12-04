@@ -10,6 +10,7 @@ struct QueuePanel : Panel {
   size_t queued() const { return command_queue_.size(); }
   void clock_setup(esphome::time::RealTimeClock &clock) { set_time_id(&clock); set_language("en"); setup_time_(); }
   void tick() { check_time_(); }
+  void drain_one() { process_display_command_queue_(); }
   bool optional(const std::string &value) { command_buffer_ = value; return send_buffered_command_(true); }
   void go(const std::string &uuid) { render_page_(uuid); }
   auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_, effect_picker_invalid_); }
@@ -28,6 +29,66 @@ struct QueuePanel : Panel {
 };
 
 int main() {
+  {
+    QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234"); card->set_destination("other");
+    auto other = n.create_page<EntitiesCard>("other", "Other", 0);
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234");
+    n.run_timeout();
+    for (int i = 0; i < 5; ++i) { host_millis += 100; n.loop(); }
+    std::string paint; other->render(paint);
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(n.tx == wire && n.queued() == 0 && std::get<0>(n.state()) == 1,
+          "correct PIN transition retires admitted unsent clear");
+  }
+  {
+    QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10);
+    card->set_pin("1234");
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    for (int i = 0; i < 35; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; card->render(paint);
+    auto frame = Panel::encode(paint); wire.insert(wire.end(), frame.begin(), frame.end());
+    check(n.tx == wire && n.queued() == 0, "wrong PIN clear retries exactly once after saturation");
+  }
+  {
+    QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10);
+    card->set_pin("1234");
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    n.run_timeout();
+    for (int i = 0; i < 4; ++i) { host_millis += 100; n.loop(); }
+    std::string paint; card->render(paint);
+    check(n.tx == Panel::encode(paint) && n.queued() == 0, "repeated wrong PIN has at most one unsent clear");
+  }
+  {
+    QueuePanel n;
+    auto card = n.create_page<UnlockCard>("vault", "Vault", 10); card->set_pin("1234");
+    auto other = n.create_page<EntitiesCard>("other", "Other", 0);
+    for (int i = 0; i < 32; ++i) n.send_display_command("filler");
+    n.event("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999");
+    for (int i = 0; i < 3; ++i) n.drain_one();
+    n.go("other");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; n.loop(); }
+    n.go("vault");
+    for (int i = 0; i < 5; ++i) { host_millis += 100; n.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string other_paint, vault_paint; other->render(other_paint); card->render(vault_paint);
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), other_paint,
+                          std::string("pageType~cardAlarm"), std::string("timeout~10"), vault_paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(n.tx == wire && n.queued() == 0, "accepted departure retires rejected clear across reentry");
+  }
   {
     QueuePanel n;
     n.create_page<EntitiesCard>("origin");

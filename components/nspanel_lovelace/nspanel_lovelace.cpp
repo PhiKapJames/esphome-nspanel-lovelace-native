@@ -382,6 +382,15 @@ void NSPanelLovelace::loop() {
   }
 
   if (this->dim_pending_) this->set_display_dim();
+  if (this->unlock_clear_pending_) {
+    auto page = this->page_mgr_.current_page();
+    if (page && page->is_type(page_type::cardUnlock)) {
+      page->render(this->command_buffer_);
+      this->unlock_clear_pending_ = !this->send_buffered_command_(false, false, false, true);
+    } else {
+      this->unlock_clear_pending_ = false;
+    }
+  }
 
   if (this->force_current_page_update_) {
     this->force_current_page_update_ = false;
@@ -704,6 +713,11 @@ bool NSPanelLovelace::render_page_batch_(Page *page) {
   }
   if (!this->admit_display_batch_(commands)) return false;
   if (page != this->page_mgr_.current_page()) {
+    this->unlock_clear_pending_ = false;
+    const auto size = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &command) { return command.unlock_clear; }), this->command_queue_.end());
+    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
     ++this->screensaver_notification_generation_;
     this->screensaver_dismissal_due_ = false;
     this->cancel_timeout("screensaver_notify");
@@ -1403,8 +1417,13 @@ void NSPanelLovelace::process_display_command_queue_() {
   this->command_last_sent_ = millis();
 }
 
-bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned) {
+bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned, bool unlock_clear) {
   if (this->command_buffer_.empty()) return true;
+  if (unlock_clear && std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &command) { return command.unlock_clear; })) {
+    this->command_buffer_.clear();
+    return true;
+  }
   if (dim_owned) {
     const auto size = this->command_queue_.size();
     this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
@@ -1425,7 +1444,7 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
     }
     this->command_queue_.erase(it);
   }
-  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned});
+  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned, unlock_clear});
   ++this->display_queue_revision_;
   this->command_buffer_.clear();
   return true;
@@ -2299,7 +2318,8 @@ void NSPanelLovelace::process_button_press_(
     if (!card->check_pin(value)) {
       // The PIN never reaches the screen, so a wrong entry can only be
       // reported by re-rendering: that is also what clears the typed digits.
-      this->render_item_update_(page);
+      page->render(this->command_buffer_);
+      this->unlock_clear_pending_ = !this->send_buffered_command_(false, false, false, true);
       return;
     }
     if (card->get_destination().empty()) {
