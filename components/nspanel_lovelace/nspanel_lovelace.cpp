@@ -872,6 +872,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (input_select && !item->is_type(entity_type::light)) {
       frame.picker_entity = item->get_entity();
       frame.picker_uuid = uuid;
+      frame.picker_options = item->get_entity()->get_selection_options();
     }
   }
   this->lifecycle_screensaver_due_ = false;
@@ -1314,35 +1315,27 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
 void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item) {
   if(item == nullptr) return;
 
+  const auto label = [](const std::string &value) {
+    std::string result;
+    for (size_t pos = 0; pos < value.size();) {
+      const auto len = utf8_scalar_size(value, pos);
+      if (len == 0 || result.size() + len > 40) break;
+      const char c = value[pos];
+      if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127)) result += '_';
+      else result.append(value, pos, len);
+      pos += len;
+    }
+    return result;
+  };
   auto state = item->get_state();
   psram_string options;
-  if (item->is_type(entity_type::input_select) ||
-      item->is_type(entity_type::select)) {
-    options = item->get_attribute(ha_attr_type::options);
+  const auto &values = item->is_type(entity_type::light) ? item->get_entity()->get_effects() : item->get_entity()->get_selection_options();
+  for (const auto &value : values) {
+    if (!options.empty()) options += '?';
+    options.append(label(value));
   }
-  else if (item->is_type(entity_type::light)) {
-    for (const auto &effect : item->get_entity()->get_effects()) {
-      if (!options.empty()) options += '?';
-      // v4.3.3 labels have a size of 40; 15 labels plus separators fit vaModeList (900).
-      constexpr size_t max_label_bytes = 40;
-      const auto start = options.size();
-      for (size_t pos = 0; pos < effect.size();) {
-        const auto len = utf8_scalar_size(effect, pos);
-        if (len == 0 || options.size() - start + len > max_label_bytes) break;
-        const char c = effect[pos];
-        if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127))
-          options += '_';
-        else
-          options.append(effect, pos, len);
-        pos += len;
-      }
-    }
-  }
-  else if (item->is_type(entity_type::media_player)) {
-    options = item->get_attribute(ha_attr_type::source_list);
-    state = item->get_attribute(ha_attr_type::source).c_str();
-  }
-  if (!item->is_type(entity_type::light)) replace_all(options, ',', '?');
+  if (item->is_type(entity_type::media_player)) state = item->get_attribute(ha_attr_type::source).c_str();
+  state = label(state);
 
   this->command_buffer_
     // entityUpdateDetail2~
@@ -1466,6 +1459,7 @@ void NSPanelLovelace::process_display_command_queue_() {
     this->submitted_popup_known_ = true;
     this->submitted_picker_entity_ = frame.picker_entity;
     this->submitted_picker_uuid_ = std::move(frame.picker_uuid);
+    this->submitted_picker_options_ = std::move(frame.picker_options);
     this->submitted_picker_invalid_ = frame.picker_stale;
   }
 
@@ -2199,10 +2193,7 @@ void NSPanelLovelace::process_button_press_(
     if (entity_type != entity_type::media_player) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    auto source_list_str = entity->get_attribute(ha_attr_type::source_list);
-    if (source_list_str.empty()) return;
-    std::vector<std::string> source_list;
-    split_str(',', source_list_str, source_list);
+    const auto &source_list = this->submitted_popup_known_ ? this->submitted_picker_options_ : entity->get_selection_options();
     int index = 0;
     if (!str_to_int(value, index)) return;
     if (source_list.size() <= static_cast<size_t>(index)) return;
@@ -2409,10 +2400,7 @@ void NSPanelLovelace::process_button_press_(
     if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select)) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    auto options_str = entity->get_attribute(ha_attr_type::options);
-    if (options_str.empty()) return;
-    std::vector<std::string> options;
-    split_str(',', options_str, options);
+    const auto &options = this->submitted_popup_known_ ? this->submitted_picker_options_ : entity->get_selection_options();
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
         static_cast<size_t>(index) >= options.size()) return;
@@ -2595,13 +2583,13 @@ void NSPanelLovelace::on_entity_attribute_update_(
   const bool indexed_list = (ha_attr == ha_attr_type::options &&
       (entity->is_type(entity_type::select) || entity->is_type(entity_type::input_select))) ||
       (ha_attr == ha_attr_type::source_list && entity->is_type(entity_type::media_player));
-  const std::string previous = indexed_list ? std::string(entity->get_attribute(ha_attr).c_str()) : std::string();
+  const auto previous = indexed_list ? entity->get_selection_options() : std::vector<std::string>{};
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);
   } else {
     entity->set_attribute(ha_attr, attr_value);
   }
-  if (indexed_list && previous != entity->get_attribute(ha_attr).c_str()) {
+  if (indexed_list && previous != entity->get_selection_options()) {
     for (auto &frame : this->command_queue_) {
       if (frame.picker_entity == entity) frame.picker_stale = true;
     }

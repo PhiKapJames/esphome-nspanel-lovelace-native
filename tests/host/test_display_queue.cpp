@@ -30,6 +30,42 @@ struct QueuePanel : Panel {
 
 int main() {
   {
+    QueuePanel p;
+    auto a = p.create_entity("select.a");
+    auto b = p.create_entity("select.b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.a", "options", "['TV, HD?~','Other']");
+    p.on_entity_attribute_update_("select.b", "options", "['Bee','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.a");
+    check(p.queued_payloads().front().find("TV, HD__?Other") != std::string::npos, "quoted option renders as one sanitized label");
+    p.drain_one(); p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.a,mode-select,0");
+    check(calls.size() == 1 && calls[0].data.at("option") == "TV, HD?~", "submitted picker dispatches exact decoded value");
+    host_millis += 1000;
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    calls.clear(); p.event("event,buttonPress2,uuid.b,mode-select,0");
+    check(calls.empty(), "queued different picker cannot dispatch before detail submission");
+    p.drain_one(); p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.b,mode-select,0");
+    check(calls.size() == 1 && calls[0].data.at("option") == "Bee", "new picker dispatches after its detail reaches UART");
+  }
+  {
+    QueuePanel p;
+    auto a = p.create_entity("select.a"); auto b = p.create_entity("select.b");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("a", a));
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("b", b));
+    p.on_entity_attribute_update_("select.a", "options", "['A, one','Other']");
+    p.on_entity_attribute_update_("select.b", "options", "['Bee']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.a"); p.drain_one(); p.drain_one();
+    while (p.queued() < 32) p.send_display_command("fill");
+    p.event("event,pageOpenDetail,popupInSel,uuid.b");
+    calls.clear(); p.event("event,buttonPress2,uuid.a,mode-select,0");
+    check(calls.size() == 1 && calls[0].data.at("option") == "A, one", "rejected replacement preserves submitted picker mapping");
+  }
+  {
     QueuePanel p; p.create_page<EntitiesCard>("p", "P", 0); p.pending_cancel();
     host_millis += 100; p.feed(Panel::encode("event,buttonPress2,light.test,onOff,1"));
     p.send_display_command("keep"); p.set_display_timeout(10);

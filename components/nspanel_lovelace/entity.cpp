@@ -164,7 +164,7 @@ static bool valid_effect_utf8(const std::string &effect) {
 }
 
 // Python str repr uses fixed-width hex escapes for non-printable scalars.
-static bool append_effect_escape(const std::string &value, size_t &pos, size_t digits, std::string &effect) {
+static bool decode_effect_escape(const std::string &value, size_t &pos, size_t digits, char *bytes, size_t &length) {
   if (value.size() - pos < digits) return false;
   uint32_t scalar = 0;
   for (size_t i = 0; i < digits; ++i) {
@@ -178,26 +178,56 @@ static bool append_effect_escape(const std::string &value, size_t &pos, size_t d
   }
   if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return false;
   if (scalar < 0x80) {
-    effect += static_cast<char>(scalar);
+    bytes[0] = static_cast<char>(scalar);
+    length = 1;
     return true;
   }
   const unsigned tail = scalar < 0x800 ? 1 : scalar < 0x10000 ? 2 : 3;
   const unsigned prefix = tail == 1 ? 0xc0 : tail == 2 ? 0xe0 : 0xf0;
-  effect += static_cast<char>(prefix | (scalar >> (6 * tail)));
+  length = tail + 1;
+  bytes[0] = static_cast<char>(prefix | (scalar >> (6 * tail)));
   for (unsigned i = tail; i > 0; --i)
-    effect += static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f));
+    bytes[tail - i + 1] = static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f));
   return true;
 }
 
+// Selection actions retain at most 15 complete 256-byte values (3840 bytes).
+static constexpr size_t max_selection_bytes = 256;
+
+static void append_selection_bytes(std::string &entry, const char *bytes, size_t length, bool &skipped) {
+  if (skipped) return;
+  if (length > max_selection_bytes - entry.size()) {
+    skipped = true;
+    entry.clear();
+    return;
+  }
+  entry.append(bytes, length);
+}
+
 // Quoted effect names can contain commas; keep their boundaries until rendering.
-static std::vector<std::string> parse_effects(const std::string &value) {
+static std::vector<std::string> parse_effects(const std::string &value, bool bounded = false) {
   constexpr size_t max_effects = 15;
   std::vector<std::string> effects;
   if (value.empty() || value == "None" || value == "none") return effects;
   if (value.front() != '[') {
-    split_str(',', value, effects);
-    if (!std::all_of(effects.begin(), effects.end(), valid_effect_utf8)) return {};
-    if (effects.size() > max_effects) effects.resize(max_effects);
+    if (!bounded) {
+      split_str(',', value, effects);
+      if (!std::all_of(effects.begin(), effects.end(), valid_effect_utf8)) return {};
+      if (effects.size() > max_effects) effects.resize(max_effects);
+      return effects;
+    }
+    size_t start = 0;
+    while (start < value.size()) {
+      size_t end = value.find(',', start);
+      if (end == std::string::npos) end = value.size();
+      const size_t length = end - start;
+      if (length && length <= max_selection_bytes && effects.size() < max_effects) {
+        std::string entry(value, start, length);
+        if (!valid_effect_utf8(entry)) return {};
+        effects.push_back(std::move(entry));
+      }
+      start = end + 1;
+    }
     return effects;
   }
   size_t pos = value.find_first_not_of(" \t\r\n", 1);
@@ -206,24 +236,36 @@ static std::vector<std::string> parse_effects(const std::string &value) {
     if (quote == ']') return value.find_first_not_of(" \t\r\n", pos) == std::string::npos ? effects : std::vector<std::string>{};
     if (quote != '\'' && quote != '"') return {};
     std::string effect;
+    bool skipped = bounded && effects.size() >= max_effects;
     while (pos < value.size() && value[pos] != quote) {
       char c = value[pos++];
+      char bytes[4];
+      size_t length = 1;
       if (c == '\n' || c == '\r') return {};
       if (c == '\\' && pos < value.size()) {
         c = value[pos++];
         if (c == 'x' || c == 'u' || c == 'U') {
-          if (!append_effect_escape(value, pos, c == 'x' ? 2 : c == 'u' ? 4 : 8, effect)) return {};
-          continue;
+          if (!decode_effect_escape(value, pos, c == 'x' ? 2 : c == 'u' ? 4 : 8, bytes, length)) return {};
+        } else {
+          if (c == 'n') c = '\n';
+          else if (c == 'r') c = '\r';
+          else if (c == 't') c = '\t';
+          else if (c != '\\' && c != '\'' && c != '"') return {};
+          bytes[0] = c;
         }
-        if (c == 'n') c = '\n';
-        else if (c == 'r') c = '\r';
-        else if (c == 't') c = '\t';
-        else if (c != '\\' && c != '\'' && c != '"') return {};
+      } else if (bounded) {
+        length = utf8_scalar_size(value, pos - 1);
+        if (length == 0) return {};
+        for (size_t i = 0; i < length; ++i) bytes[i] = value[pos - 1 + i];
+        pos += length - 1;
+      } else {
+        bytes[0] = c;
       }
-      effect += c;
+      if (bounded) append_selection_bytes(effect, bytes, length, skipped);
+      else effect.append(bytes, length);
     }
-    if (pos == value.size() || !valid_effect_utf8(effect)) return {};
-    if (!effect.empty() && effects.size() < max_effects) effects.push_back(std::move(effect));
+    if (pos == value.size() || (!skipped && !valid_effect_utf8(effect))) return {};
+    if (!skipped && !effect.empty() && effects.size() < max_effects) effects.push_back(std::move(effect));
     pos = value.find_first_not_of(" \t\r\n", pos + 1);
     if (pos == std::string::npos || (value[pos] != ',' && value[pos] != ']')) return {};
     if (value[pos] == ',') pos = value.find_first_not_of(" \t\r\n", pos + 1);
@@ -233,7 +275,17 @@ static std::vector<std::string> parse_effects(const std::string &value) {
 
 void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
   if (attr == ha_attr_type::effect_list) effects_ = parse_effects(value);
+  const bool selection_list =
+      (attr == ha_attr_type::options && (is_type(entity_type::select) || is_type(entity_type::input_select))) ||
+      (attr == ha_attr_type::source_list && is_type(entity_type::media_player));
   auto &slot = attributes_[static_cast<size_t>(attr)];
+  if (selection_list) {
+    selection_options_ = parse_effects(value, true);
+    slot.clear();
+    if (value.empty() || value == "None" || value == "none" || this->enable_notifications_)
+      this->notify_attribute_change(attr, slot);
+    return;
+  }
   if (value.empty() || value == "None" || value == "none") {
     slot.clear();
     this->notify_attribute_change(attr, slot);

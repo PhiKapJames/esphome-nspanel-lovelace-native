@@ -444,6 +444,7 @@ protected:
     bool popup_transition = false;
     Entity *picker_entity = nullptr;
     std::string picker_uuid{};
+    std::vector<std::string> picker_options;
     bool picker_stale = false;
   };
   bool dim_pending_{false};
@@ -471,6 +472,7 @@ protected:
   bool effect_picker_invalid_ = false;
   Entity *submitted_picker_entity_ = nullptr;
   std::string submitted_picker_uuid_;
+  std::vector<std::string> submitted_picker_options_;
   bool submitted_picker_invalid_ = false;
   bool submitted_popup_known_ = false;
   bool force_current_page_update_ = false;
