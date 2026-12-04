@@ -13,6 +13,9 @@ struct QueuePanel : Panel {
   void set_marker() { popup_page_current_uuid_ = "old"; popup_is_input_select_ = true; esp_sleep_timeout_ms_ = 90000; esp_sleep_start_ms_ = 21; esp_sleep_handoff_pending_ = true; }
   void go(render_page_option option) { render_page_(option); }
   void redraw() { render_current_page_(); }
+  void event(const std::string &payload) { process_command_(payload); }
+  void refresh() { force_current_page_update_ = true; }
+  bool force() const { return force_current_page_update_; }
   void bookmark(render_page_option option, size_t index) { page_mgr_.bookmark_page((uint8_t) option, index); }
   std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
 };
@@ -152,5 +155,53 @@ int main() {
   auto redraw_queue = redraw_reject.queued_payloads();
   redraw_reject.redraw();
   check(redraw_reject.state() == redraw_state && redraw_reject.queued_payloads() == redraw_queue, "rejected redraw preserves state and queue");
+  QueuePanel startup;
+  startup.create_page<EntitiesCard>("origin", "Origin", 0);
+  startup.create_page<Screensaver>("screen");
+  startup.bookmark(render_page_option::screensaver_page, 1);
+  startup.set_marker();
+  for (int i = 0; i < 32; ++i) startup.send_display_command("old" + std::to_string(i));
+  auto startup_state = startup.state();
+  auto startup_queue = startup.queued_payloads();
+  startup.event("event,startup,433,eu");
+  check(startup.state() == startup_state && startup.queued_payloads() == startup_queue, "rejected startup preserves state and required queue; dim separately rejected");
+  host_millis += 100;
+  startup.loop();
+  check(!startup.force() && startup.queued() == 31, "rejected startup does not schedule old popup refresh");
+  QueuePanel picker;
+  auto light = picker.create_entity("light.test");
+  picker.create_page<EntitiesCard>("lights", "Lights", 0)->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+  picker.on_entity_attribute_update_("light.test", "effect_list", "['Old','Other']");
+  picker.event("event,pageOpenDetail,popupInSel,uuid.light");
+  calls.clear();
+  picker.event("event,buttonPress2,uuid.light,mode-light,0");
+  picker.event("event,buttonPress2,uuid.light,mode-light,1");
+  check(picker.timeouts.count("btnpr") == 1, "effect repeat queued before list change");
+  while (picker.queued() < 32) picker.send_display_command("filler");
+  auto picker_state = picker.state();
+  picker.on_entity_attribute_update_("light.test", "effect_list", "['New','Changed']");
+  check(picker.state() == picker_state && picker.timeouts.count("btnpr") == 0, "rejected picker close retains ownership and cancels effect repeat");
+  calls.clear();
+  picker.event("event,buttonPress2,uuid.light,mode-light,0");
+  picker.run_timeout();
+  check(calls.empty(), "stale effect tap cannot dispatch after rejected close");
+  picker.event("event,buttonPress2,uuid.light,brightnessSlider,42");
+  check(calls.size() == 1 && calls.front().data.count("brightness") == 1, "unrelated brightness action still dispatches");
+  while (picker.queued() < 32) picker.send_display_command("filler");
+  picker.event("event,pageOpenDetail,popupInSel,uuid.light");
+  calls.clear();
+  picker.event("event,buttonPress2,uuid.light,mode-light,0");
+  check(calls.empty(), "rejected fresh opening does not rearm picker");
+  picker.refresh();
+  host_millis += 100;
+  picker.loop();
+  calls.clear();
+  picker.event("event,buttonPress2,uuid.light,mode-light,0");
+  check(calls.empty(), "ordinary refresh does not rearm stale picker");
+  for (int i = 0; i < 32; ++i) { host_millis += 100; picker.loop(); }
+  picker.event("event,pageOpenDetail,popupInSel,uuid.light");
+  calls.clear();
+  picker.event("event,buttonPress2,uuid.light,mode-light,0");
+  check(calls.size() == 1 && calls.front().data.at("effect") == "New", "fresh picker opening permits new effect selection");
   return failures ? 1 : 0;
 }

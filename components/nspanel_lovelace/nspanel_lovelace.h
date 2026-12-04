@@ -448,6 +448,7 @@ protected:
   PageManager page_mgr_;
   std::string popup_page_current_uuid_;
   bool popup_is_input_select_ = false;
+  bool effect_picker_invalid_ = false;
   bool force_current_page_update_ = false;
   bool global_vertical_ui_{false};
   std::vector<std::shared_ptr<Entity>> entities_;

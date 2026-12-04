@@ -630,7 +630,6 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     }
     // restore dimmode state
     this->set_display_dim();
-    this->force_current_page_update_ = true;
     this->render_page_(render_page_option::screensaver_page);
 #ifdef USE_TIME
     // If the TFT is reset then the time needs reconfiguring
@@ -804,6 +803,7 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
+  this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
   if (!timer) this->set_display_timeout(10);
@@ -2282,7 +2282,7 @@ void NSPanelLovelace::process_button_press_(
   }
   // light
   else if (button_type == button_type::modeLight) {
-    if (entity_type != entity_type::light || !this->popup_is_input_select_ ||
+    if (entity_type != entity_type::light || this->effect_picker_invalid_ || !this->popup_is_input_select_ ||
         this->popup_page_current_uuid_.empty() || internal_id != "uuid." + this->popup_page_current_uuid_) return;
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
     if (item == nullptr || item->get_entity_id() != entity_id) return;
@@ -2434,7 +2434,8 @@ void NSPanelLovelace::on_entity_attribute_update_(
       const auto previous = entity->get_effects();
       entity->set_attribute(ha_attr, attr_value);
       if (previous != entity->get_effects()) {
-        // v4.3.3 can replace the index list without redrawing the visible labels.
+        // The visible labels may no longer match the updated indices.
+        this->effect_picker_invalid_ = true;
         if (this->button_press_type_ == button_type::modeLight) {
           this->cancel_timeout("btnpr");
           this->button_press_timeout_set_ = false;
