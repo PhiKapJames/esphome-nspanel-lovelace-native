@@ -1473,7 +1473,8 @@ void NSPanelLovelace::process_display_command_queue_() {
   if (frame.popup_transition) {
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
-         this->button_press_type_ == button_type::modeMediaPlayer || this->button_press_type_ == button_type::modeLight) &&
+         this->button_press_type_ == button_type::modeMediaPlayer ||
+         (this->button_press_type_ == button_type::modeLight && this->picker_connection_lost_)) &&
         (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ ||
          this->button_press_uuid_ == this->submitted_picker_entity_->get_entity_id())) {
       this->cancel_timeout("btnpr");

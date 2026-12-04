@@ -32,6 +32,23 @@ int main() {
   api::APIServer server;
   server.state_subscribed = true;
   api::global_api_server = &server;
+  {
+    QueuePanel p;
+    auto light = p.create_entity("light.repeat");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("repeat", light));
+    p.on_entity_attribute_update_("light.repeat", "effect_list", "['Old','Other']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.repeat");
+    p.drain_one(); p.drain_one();
+    calls.clear(); p.event("event,buttonPress2,uuid.repeat,mode-light,0");
+    p.event("event,buttonPress2,uuid.repeat,mode-light,1");
+    check(p.timeouts.count("btnpr") == 1, "connected light repeat scheduled before reopening");
+    p.event("event,pageOpenDetail,popupInSel,uuid.repeat");
+    p.drain_one(); p.drain_one();
+    calls.clear(); p.run_timeout();
+    check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+          calls[0].data == Data{{"entity_id", "light.repeat"}, {"effect", "Other"}},
+          "connected light repeat survives submitted reopening and dispatches exact effect");
+  }
   for (const std::string kind : {"select", "input_select", "media_player", "light"}) {
     for (bool pending : {false, true}) {
       QueuePanel p;
@@ -63,10 +80,17 @@ int main() {
       check(calls.empty(), "observed loss rejects old active or queued picker after identical list");
       p.event("event,pageOpenDetail,popupInSel,uuid.loss");
       p.drain_one(); p.drain_one();
-      if (kind == "light") p.event("event,buttonPress2,uuid.loss,brightnessSlider,42");
+      if (kind == "light") {
+        calls.clear(); p.event("event,buttonPress2,uuid.loss,brightnessSlider,42");
+        check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+              calls[0].data == Data{{"entity_id", "light.loss"}, {"brightness", "107"}},
+              "brightness dispatches exact action after reconnect");
+      }
       calls.clear();
       p.event("event,buttonPress2,uuid.loss," + mode + ",0");
-      check(calls.size() == 1, "fresh identical list and submitted opening rearm picker");
+      check(calls.size() == 1 && (kind != "light" ||
+            (calls[0].action == "light.turn_on" && calls[0].data == Data{{"entity_id", "light.loss"}, {"effect", "Old"}})),
+            "fresh identical list and submitted opening rearm picker");
     }
   }
   {
