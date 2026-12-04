@@ -77,7 +77,10 @@ struct ESPTime {
   time_t timestamp = 0;
   bool is_valid() const { return timestamp != 0; }
   tm value{};
-  static ESPTime from_c_tm(tm *t, time_t ts) { ESPTime result; result.value = *t; result.timestamp = ts; return result; }
+  uint8_t hour = 0, minute = 0, day_of_month = 1, day_of_week = 1, month = 1;
+  static ESPTime from_epoch_utc(time_t ts) { tm t{}; gmtime_r(&ts, &t); return from_c_tm(&t, ts); }
+  std::string strftime(const std::string &format) const { char out[256]; return ::strftime(out, sizeof(out), format.c_str(), &value) ? out : "ERROR"; }
+  static ESPTime from_c_tm(tm *t, time_t ts) { ESPTime result; result.value = *t; result.timestamp = ts; result.hour = t->tm_hour; result.minute = t->tm_min; result.day_of_month = t->tm_mday; result.day_of_week = t->tm_wday + 1; result.month = t->tm_mon + 1; return result; }
   bool fields_in_range(bool, bool) const {
     tm t = value;
     const time_t ts = timegm(&t);
@@ -87,7 +90,7 @@ struct ESPTime {
   }
   void recalc_timestamp_utc(bool) { timestamp = timegm(&value); }
 };
-namespace time { struct RealTimeClock { ESPTime current; ESPTime now() { return current; } }; }
+namespace time { struct RealTimeClock { ESPTime current; std::function<void()> sync; ESPTime now() { return current; } void add_on_time_sync_callback(std::function<void()> fn) { sync = std::move(fn); } }; }
 namespace setup_priority { constexpr float DATA = 0; }
 struct Component {
   virtual void setup() {}
@@ -210,7 +213,11 @@ void NSPanelLovelace::render_page_(render_page_option) {}
 void NSPanelLovelace::render_current_page_() { popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); }
 #endif
 void NSPanelLovelace::dump_config() {}
+#ifdef HOST_REAL_CLOCK
+#include "host_clock.inc"
+#else
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}
+#endif
 #ifndef HOST_REAL_PAGES
 void NSPanelLovelace::render_popup_notify_page_(const std::string &, const std::string &,
     const std::string &, uint16_t, const std::string &, const std::string &) {}

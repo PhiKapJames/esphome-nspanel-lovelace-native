@@ -1,3 +1,4 @@
+#define HOST_REAL_CLOCK
 #define HOST_REAL_QUEUE
 #define HOST_REAL_PAGES
 #include "panel_fixture.h"
@@ -7,6 +8,8 @@ using namespace esphome::nspanel_lovelace;
 
 struct QueuePanel : Panel {
   size_t queued() const { return command_queue_.size(); }
+  void clock_setup(esphome::time::RealTimeClock &clock) { set_time_id(&clock); set_language("en"); setup_time_(); }
+  void tick() { check_time_(); }
   bool optional(const std::string &value) { command_buffer_ = value; return send_buffered_command_(true); }
   void go(const std::string &uuid) { render_page_(uuid); }
   auto state() const { return std::make_tuple(page_mgr_.current_index(), popup_page_current_uuid_, popup_is_input_select_, esp_sleep_timeout_ms_, esp_sleep_start_ms_, esp_sleep_handoff_pending_, force_current_page_update_, effect_picker_invalid_); }
@@ -25,6 +28,64 @@ struct QueuePanel : Panel {
 };
 
 int main() {
+  {
+    QueuePanel clock_panel;
+    esphome::time::RealTimeClock clock;
+    clock.current = ESPTime::from_epoch_utc(1735732800); // 2025-01-01 12:00 UTC
+    clock_panel.clock_setup(clock);
+    for (int i = 0; i < 32; ++i) clock_panel.send_display_command("filler");
+    clock.sync();
+    check(clock_panel.queued() == 32, "full queue rejects clock sync");
+    host_millis += 100; clock_panel.loop();
+    clock_panel.tick();
+    auto queued = clock_panel.queued_payloads();
+    check(queued.size() == 32 && queued.back() == "date~Wednesday, 01. January 2025", "date retries after first slot drains");
+    host_millis += 100; clock_panel.loop();
+    clock_panel.tick();
+    queued = clock_panel.queued_payloads();
+    check(queued.size() == 32 && queued.back() == "time~12:00", "time retries after partial date admission");
+    for (int i = 0; i < 32; ++i) { host_millis += 100; clock_panel.loop(); clock_panel.tick(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Wednesday, 01. January 2025", "time~12:00"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(clock_panel.tx == wire, "clock retry sends exactly one date and time in order");
+  }
+  {
+    QueuePanel latest;
+    esphome::time::RealTimeClock clock;
+    clock.current = ESPTime::from_epoch_utc(1735732800);
+    latest.clock_setup(clock);
+    for (int i = 0; i < 32; ++i) latest.send_display_command("filler");
+    latest.update_datetime(datetime_mode::both, "%Y-%m-%d", "%-I:%M?%p");
+    clock.current = ESPTime::from_epoch_utc(1735732860);
+    host_millis += 100; latest.loop(); latest.tick();
+    host_millis += 100; latest.loop(); latest.tick();
+    for (int i = 0; i < 32; ++i) { host_millis += 100; latest.loop(); latest.tick(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~2025-01-01", "time~12:01?PM"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(latest.tx == wire, "public formats retry latest time without stale or duplicate frames");
+  }
+  {
+    QueuePanel startup_clock;
+    esphome::time::RealTimeClock clock;
+    clock.current = ESPTime::from_epoch_utc(1735732800);
+    startup_clock.clock_setup(clock);
+    startup_clock.create_page<EntitiesCard>("p");
+    startup_clock.create_page<Screensaver>("screen");
+    startup_clock.bookmark(render_page_option::screensaver_page, 1);
+    for (int i = 0; i < 32; ++i) startup_clock.send_display_command("filler");
+    startup_clock.event("event,startup,433,eu");
+    host_millis += 100; startup_clock.loop(); startup_clock.tick();
+    clock.current = ESPTime::from_epoch_utc(1735732860);
+    host_millis += 100; startup_clock.loop();
+    clock.sync();
+    for (int i = 0; i < 34; ++i) { host_millis += 100; startup_clock.loop(); startup_clock.tick(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("filler"); wire.insert(wire.end(), f.begin(), f.end()); }
+    for (const std::string s : {"date~Wednesday, 01. January 2025", "date~Wednesday, 01. January 2025", "time~12:01"}) { auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(startup_clock.tx == wire, "startup rejection and subsequent sync supersede pending time");
+  }
   QueuePanel p;
   for (int i = 0; i < 32; ++i) check(p.send_display_command("required" + std::to_string(i)), "required admission");
   check(!p.send_display_command("required32"), "required overflow reports failure");

@@ -364,8 +364,10 @@ protected:
   optional<time::RealTimeClock *> time_id_{};
   std::string date_format_ = "%A, %d. %B %Y";
   std::string time_format_ = "%H:%M";
-  uint8_t now_minute_, now_hour_;
-  bool time_configured_;
+  uint8_t date_hour_{255}, now_hour_{255}, now_minute_{255};
+  bool date_pending_{false}, time_pending_{false};
+  std::string pending_date_format_, pending_time_format_;
+  bool time_configured_{false};
 #endif
   
   bool double_tap_to_unlock_ = false;

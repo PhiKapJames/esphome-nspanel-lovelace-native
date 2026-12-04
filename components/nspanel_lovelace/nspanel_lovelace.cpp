@@ -1548,10 +1548,6 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     now = esphome::ESPTime::from_epoch_utc(0);
   }
 
-  // ESP_LOGV(TAG, "datetime update %u,%u %u,%u", now.hour, this->now_hour_, now.minute, this->now_minute_);
-  this->now_hour_ = now.hour;
-  this->now_minute_ = now.minute;
-
   if ((mode & datetime_mode::date) == datetime_mode::date) {
     std::string datefmt(date_format);
     // todo: fetch from config before using default value
@@ -1682,7 +1678,9 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     this->command_buffer_
       .assign("date").append(1, SEPARATOR)
       .append(timestr);
-    this->send_buffered_command_();
+    this->date_pending_ = !this->send_buffered_command_();
+    if (this->date_pending_) this->pending_date_format_ = date_format;
+    else this->date_hour_ = now.hour;
   }
 
   if ((mode & datetime_mode::time) == datetime_mode::time) {
@@ -1695,7 +1693,9 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     this->command_buffer_
       .assign("time").append(1, SEPARATOR)
       .append(now.strftime(timefmt));
-    this->send_buffered_command_();
+    this->time_pending_ = !this->send_buffered_command_();
+    if (this->time_pending_) this->pending_time_format_ = time_format;
+    else { this->now_hour_ = now.hour; this->now_minute_ = now.minute; }
   }
 }
 
@@ -1721,12 +1721,17 @@ void NSPanelLovelace::check_time_() {
 
   // todo: only check if the current page is screensaver?
   ESPTime now = this->time_id_.value()->now();
-  // update the date once an hour to account for daylight saving etc.
-  if (now.hour != this->now_hour_) {
-    this->update_datetime(datetime_mode::both);
+  // Retry each rejected frame independently, preserving date-before-time order.
+  if (this->date_pending_) {
+    auto format = this->pending_date_format_;
+    this->update_datetime(datetime_mode::date, format.c_str());
+  } else if (now.hour != this->date_hour_) {
+    this->update_datetime(datetime_mode::date);
   }
-  // update the time every minute
-  else if (now.minute != this->now_minute_) {
+  if (this->time_pending_) {
+    auto format = this->pending_time_format_;
+    this->update_datetime(datetime_mode::time, "", format.c_str());
+  } else if (now.hour != this->now_hour_ || now.minute != this->now_minute_) {
     this->update_datetime(datetime_mode::time);
   }
 }
