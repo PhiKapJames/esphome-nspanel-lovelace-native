@@ -737,25 +737,25 @@ void NSPanelLovelace::render_current_page_() {
 
   this->set_display_timeout(page->get_sleep_timeout());
   
-  this->render_item_update_(page);
+  this->render_item_update_(page, false);
 }
 
 void NSPanelLovelace::render_item_update_() {
   render_item_update_(this->page_mgr_.current_page());
 }
 
-void NSPanelLovelace::render_item_update_(Page *page) {
+void NSPanelLovelace::render_item_update_(Page *page, bool optional) {
   if (!page) {
     ESP_LOGW(TAG, "Render item update: page null");
     return;
   }
   page->render(this->command_buffer_);
-  this->send_buffered_command_();
+  this->send_buffered_command_(optional);
 
   if (this->screensaver_ != nullptr && page->is_type(page_type::screensaver)) {
     if (this->screensaver_->should_render_status_update()) {
       this->screensaver_->render_status_update(this->command_buffer_);
-      this->send_buffered_command_();
+      this->send_buffered_command_(optional);
     }
   }
 }
@@ -869,8 +869,7 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
     return false;
   }
 
-  this->send_buffered_command_();
-  return true;
+  return this->send_buffered_command_(!opening);
 }
 
 // entityUpdateDetail~{entity_id}~{pos}~{pos_translation}: {pos_status}~{pos_translation}~{icon_id}~{icon_up}~{icon_stop}~{icon_down}~{icon_up_status}~{icon_stop_status}~{icon_down_status}~{textTilt}~{iconTiltLeft}~{iconTiltStop}~{iconTiltRight}~{iconTiltLeftStatus}~{iconTiltStopStatus}~{iconTiltRightStatus}~{tilt_pos}"
@@ -1390,52 +1389,13 @@ void NSPanelLovelace::send_nextion_command_(const std::string &command) {
   this->write_array(to_send, sizeof(to_send));
 }
 
-static bool display_command_is_replaceable_(const std::string &cmd) {
-  return cmd.rfind("entityUpdateDetail", 0) == 0 ||
-         cmd.rfind("entityUpd", 0) == 0 ||
-         cmd.rfind("statusUpdate", 0) == 0 ||
-         cmd.rfind("weatherUpdate", 0) == 0 ||
-         cmd.rfind("itemUpd", 0) == 0;
-}
-
 void NSPanelLovelace::process_display_command_queue_() {
 #ifdef USE_NSPANEL_TFT_UPLOAD
-  // don't execute custom commands when the screen is updating - UI updates could spoil the upload
   if (this->is_updating_) return;
 #endif
-  // nothing to process
-  if (this->command_buffer_.empty() && this->command_queue_.empty()) return;
-
-  // Store the command for later processing so the function can return quickly
-  if (!this->command_buffer_.empty()) {
-    static constexpr size_t COMMAND_QUEUE_MAX = 32;
-    if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
-      auto it = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
-                             [](const std::string &c) { return display_command_is_replaceable_(c); });
-      if (it != this->command_queue_.end()) {
-        ESP_LOGW(TAG, "Command queue full (%u), discarding replaceable refresh",
-                 static_cast<unsigned>(this->command_queue_.size()));
-        this->command_queue_.erase(it);
-      } else if (display_command_is_replaceable_(this->command_buffer_)) {
-        ESP_LOGW(TAG, "Command queue full (%u), discarding incoming replaceable refresh",
-                 static_cast<unsigned>(this->command_queue_.size()));
-        this->command_buffer_.clear();
-        return;
-      } else {
-        ESP_LOGW(TAG, "Command queue full (%u) with no replaceable refresh; keeping non-replaceable command",
-                 static_cast<unsigned>(this->command_queue_.size()));
-      }
-    }
-    this->command_queue_.push_back(this->command_buffer_);
-    ESP_LOGVV(TAG, "Command queued (size: %u)", static_cast<unsigned>(this->command_queue_.size()));
-    this->command_buffer_.clear();
-    return;
-  } else if (!this->command_queue_.empty()) {
-    // todo: can we use std::move? it changes the capacity of the buffer
-    this->command_buffer_.assign(this->command_queue_.front());
-    this->command_queue_.pop_front();
-    ESP_LOGVV(TAG, "Command un-queued (size: %u)", static_cast<unsigned>(this->command_queue_.size()));
-  }
+  if (this->command_queue_.empty()) return;
+  this->command_buffer_.assign(this->command_queue_.front().payload);
+  this->command_queue_.pop_front();
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());
   std::array<uint8_t, 4> crc_data = {
@@ -1459,9 +1419,25 @@ void NSPanelLovelace::process_display_command_queue_() {
   this->command_last_sent_ = millis();
 }
 
-void NSPanelLovelace::send_buffered_command_() {
-  if (this->command_buffer_.empty()) return;
-  this->process_display_command_queue_();
+bool NSPanelLovelace::send_buffered_command_(bool optional) {
+  if (this->command_buffer_.empty()) return true;
+  static constexpr size_t COMMAND_QUEUE_MAX = 32;
+  if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
+    auto it = this->command_queue_.end();
+    if (!optional) {
+      it = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
+                        [](const DisplayCommand &c) { return c.optional; });
+    }
+    if (it == this->command_queue_.end()) {
+      ESP_LOGW(TAG, "Display command rejected: queue full");
+      this->command_buffer_.clear();
+      return false;
+    }
+    this->command_queue_.erase(it);
+  }
+  this->command_queue_.push_back({this->command_buffer_, optional});
+  this->command_buffer_.clear();
+  return true;
 }
 
 void NSPanelLovelace::notify_on_screensaver(
@@ -1489,9 +1465,9 @@ void NSPanelLovelace::notify_on_screensaver(
   }
 }
 
-void NSPanelLovelace::send_display_command(const std::string &command) {
+bool NSPanelLovelace::send_display_command(const std::string &command) {
   this->command_buffer_.assign(command);
-  this->send_buffered_command_();
+  return this->send_buffered_command_();
 }
 
 #ifdef USE_NSPANEL_TFT_UPLOAD
@@ -2597,7 +2573,7 @@ void NSPanelLovelace::send_weather_update_command_() {
       this->page_mgr_.current_page() != this->screensaver_)
     return;
   this->screensaver_->render(this->command_buffer_);
-  this->send_buffered_command_();
+  this->send_buffered_command_(true);
 }
 
 void NSPanelLovelace::on_weather_state_update_(

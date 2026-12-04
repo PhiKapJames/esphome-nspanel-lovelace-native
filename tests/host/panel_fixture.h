@@ -104,6 +104,10 @@ struct Component {
 namespace uart {
 struct UARTDevice {
   std::deque<uint8_t> rx;
+  std::vector<uint8_t> tx;
+  void write_array(const uint8_t *data, size_t size) { tx.insert(tx.end(), data, data + size); }
+  template<size_t N> void write_array(const std::array<uint8_t, N> &data) { write_array(data.data(), N); }
+  void write_str(const char *s) { tx.insert(tx.end(), s, s + strlen(s)); }
   size_t available() const { return rx.size(); }
   bool read_byte(uint8_t *value) {
     if (rx.empty()) return false;
@@ -118,6 +122,7 @@ uint32_t millis() { return static_cast<uint32_t>(host_millis); }
 uint64_t millis_64() { return host_millis; }
 int host_reboot_calls = 0;
 struct HostApp {
+  void feed_wdt() {}
   std::function<void()> teardown;
   void safe_reboot() {
     ++host_reboot_calls;
@@ -164,8 +169,7 @@ std::string str_snprintf(const char *format, size_t len, ...) {
 }
 uint16_t encode_uint16(uint8_t high, uint8_t low) { return (high << 8) | low; }
 inline std::string format_hex(const std::vector<uint8_t> &) { return {}; }
-uint16_t crc16(const uint8_t *bytes, size_t count) {
-  uint16_t crc = 0xffff;
+uint16_t crc16(const uint8_t *bytes, size_t count, uint16_t crc = 0xffff) {
   while (count--) {
     crc ^= *bytes++;
     for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
@@ -197,7 +201,7 @@ static std::vector<Call> calls;
 static std::vector<std::string> display;
 void NSPanelLovelace::setup() {}
 void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
-void NSPanelLovelace::render_item_update_(Page *) { display.emplace_back("tile update"); }
+void NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); }
 void NSPanelLovelace::dump_config() {}
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}
 void NSPanelLovelace::render_page_(render_page_option) {}
@@ -206,11 +210,20 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &, const std::
     const std::string &, uint16_t, const std::string &, const std::string &) {}
 void NSPanelLovelace::render_climate_detail_update_(Entity *, const std::string &) {}
 void NSPanelLovelace::render_climate_detail_update_(StatefulPageItem *) {}
+#ifdef HOST_REAL_QUEUE
+#define ESP_LOGVV(...) ((void)0)
+#include "host_queue.inc"
+#else
+bool NSPanelLovelace::send_buffered_command_(bool) {
+  if (!command_buffer_.empty()) { display.push_back(command_buffer_); command_buffer_.clear(); }
+  return true;
+}
 void NSPanelLovelace::process_display_command_queue_() {
   if (command_buffer_.empty()) return;
   display.push_back(command_buffer_);
   command_buffer_.clear();
 }
+#endif
 void NSPanelLovelace::call_ha_service_(const std::string &action, const Data &data, const Data &templates) {
   calls.push_back({action, data, templates});
 }

@@ -273,7 +273,7 @@ public:
   void notify_on_screensaver(const std::string &heading,
       const std::string &message, uint32_t timeout_ms = 0);
 
-  void send_display_command(const std::string &command);
+  bool send_display_command(const std::string &command);
   /**
    * Softreset the Nextion
    */
@@ -326,7 +326,7 @@ protected:
   bool process_data_();
   const std::string *try_replace_uuid_with_entity_id_(const std::string &internal_id);
   void process_command_(const std::string &message);
-  void send_buffered_command_();
+  bool send_buffered_command_(bool optional = false);
   void process_display_command_queue_();
   void process_button_press_(const std::string &entity_id,
     const std::string &button_type,
@@ -340,7 +340,7 @@ protected:
   void render_page_(render_page_option d);
   void render_current_page_();
   void render_item_update_();
-  void render_item_update_(Page *page);
+  void render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,
     const std::string &heading, const std::string &message, uint16_t timeout = 0U,
     const std::string &btn1_text = "", const std::string &btn2_text = "");
@@ -428,7 +428,8 @@ protected:
   std::string weather_entity_id_;
   std::string language_;
 
-  std::deque<std::string> command_queue_;
+  struct DisplayCommand { std::string payload; bool optional; };
+  std::deque<DisplayCommand> command_queue_;
   unsigned long command_last_sent_ = 0;
 
   // Non-zero while an idle period longer than the TFT's 65 s limit is timed here.

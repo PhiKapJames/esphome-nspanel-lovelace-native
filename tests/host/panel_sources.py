@@ -11,7 +11,7 @@ source = (component / 'nspanel_lovelace.cpp').read_text()
 methods = '''NSPanelLovelace loop on_entity_attribute_update_ create_entity on_page_item_added_callback set_display_timeout process_data_ process_command_
 render_popup_page_ render_popup_page_update_ render_cover_detail_update_ render_timer_detail_update_ render_fan_detail_update_ render_light_detail_update_ render_input_select_detail_update_
 try_replace_uuid_with_entity_id_ get_mode_from_index_ get_current_page_item_ process_button_press_ get_page_item_
-get_entity_ call_ha_service_ send_buffered_command_ set_display_dim set_display_active_dim set_display_inactive_dim restore_state_ save_state_'''.split()
+get_entity_ call_ha_service_ set_display_dim set_display_active_dim set_display_inactive_dim restore_state_ save_state_'''.split()
 # Native weather production paths: dispatch/timeout, reply guards, blank
 # rendering and expiry. apply_weather_forecast consumes ArduinoJson and is
 # only extracted when the caller passes 'yes' as argv[3] (the JSON-gated
@@ -42,6 +42,10 @@ constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', sourc
 if constants:
     extracted.insert(0, constants.group(1))
 (out / 'host_panel.inc').write_text('\n\n'.join(extracted))
+queue = re.search(r'void NSPanelLovelace::process_display_command_queue_\(\).*?^}', source, re.M | re.S)
+buffered = re.search(r'bool NSPanelLovelace::send_buffered_command_\(.*?^}', source, re.M | re.S)
+send = re.search(r'bool NSPanelLovelace::send_display_command\(.*?^}', source, re.M | re.S)
+(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + send.group(0))
 
 # Extract the production daily-forecast slot logic verbatim so the host test
 # compiles the same code the firmware uses, not a copied parser.
