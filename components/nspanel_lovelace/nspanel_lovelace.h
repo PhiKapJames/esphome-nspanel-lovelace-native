@@ -469,6 +469,7 @@ protected:
   uint16_t direct_timeout_value_{0};
 
   bool button_press_timeout_set_ = false;
+  uint32_t legacy_indexed_generation_ = 0;
   Entity *pending_effect_entity_ = nullptr;
   std::string button_press_uuid_;
   std::string button_press_type_;

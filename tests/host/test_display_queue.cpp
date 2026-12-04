@@ -817,6 +817,37 @@ int main() {
     check(calls.size() == 1 && calls[0].data == Data{{"entity_id", "light.obsolete"}, {"effect", "New"}},
           "replacement light opening authorizes its submitted mapping");
   }
+  for (int kind = 0; kind < 3; ++kind) for (int boundary = 0; boundary < 3; ++boundary) {
+    QueuePanel p;
+    const std::string id = kind == 0 ? "select.legacy" : kind == 1 ? "input_select.legacy" : "media_player.legacy";
+    const std::string attr = kind == 2 ? "source_list" : "options";
+    const std::string mode = kind == 0 ? "mode-select" : kind == 1 ? "mode-input_select" : "mode-media_player";
+    const std::string action = kind == 0 ? "select.select_option" : kind == 1 ? "input_select.select_option" : "media_player.select_source";
+    const std::string field = kind == 2 ? "source" : "option";
+    auto entity = p.create_entity(id);
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("legacy", entity));
+    p.on_entity_attribute_update_(id, attr, "['Old','Other']");
+    calls.clear();
+    const auto tap = "event,buttonPress2," + id + "," + mode + ",";
+    p.event(tap + "0");
+    check(calls.size() == 1 && calls[0].action == action && calls[0].data == Data{{"entity_id", id}, {field, "Old"}}, "legacy immediate exact action");
+    p.event(tap + "1");
+    auto pending = p.timeouts.extract("btnpr");
+    check(!pending.empty(), "legacy repeat scheduled");
+    calls.clear();
+    if (boundary == 0) p.on_entity_attribute_update_(id, attr, "['Other','Old']");
+    if (boundary == 1) { p.event("event,pageOpenDetail,popupInSel,uuid.legacy"); p.drain_one(); }
+    if (boundary == 2) p.on_entity_attribute_update_(id, attr, "[\"Old\", \"Other\"]");
+    if (!pending.empty()) pending.mapped()();
+    if (boundary == 2) {
+      check(calls.size() == 1 && calls[0].action == action && calls[0].data == Data{{"entity_id", id}, {field, "Other"}}, "unchanged decoded list preserves legacy repeat");
+    } else {
+      check(calls.empty(), "legacy repeat cannot cross list change or first submitted transition");
+      if (boundary == 0) { p.event("event,pageOpenDetail,popupInSel,uuid.legacy"); p.drain_one(); }
+      calls.clear(); p.event("event,buttonPress2,uuid.legacy," + mode + ",0");
+      check(calls.size() == 1 && calls[0].action == action && calls[0].data == Data{{"entity_id", id}, {field, boundary == 0 ? "Other" : "Old"}}, "fresh submitted picker exact action");
+    }
+  }
   for (bool media : {false, true}) {
     QueuePanel p;
     const std::string id = media ? "media_player.startup" : "select.startup";

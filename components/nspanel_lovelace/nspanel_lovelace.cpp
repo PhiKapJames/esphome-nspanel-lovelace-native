@@ -1558,6 +1558,17 @@ void NSPanelLovelace::process_display_command_queue_() {
         frame.lifecycle_generation == this->lifecycle_screensaver_generation_)
       this->lifecycle_screensaver_due_ = false;
     this->picker_restore_pending_ = nullptr;
+    if (!this->submitted_popup_known_) {
+      ++this->legacy_indexed_generation_;
+      if (this->button_press_timeout_set_ &&
+          (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+           this->button_press_type_ == button_type::modeMediaPlayer) &&
+          this->button_press_uuid_.rfind("uuid.", 0) != 0) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+      }
+    }
     if (this->submitted_picker_entity_ != nullptr &&
         (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
          this->button_press_type_ == button_type::modeMediaPlayer ||
@@ -2017,7 +2028,12 @@ void NSPanelLovelace::process_button_press_(
       this->button_press_value_ = value;
       if (!this->button_press_timeout_set_) {
         if (button_type == button_type::modeLight) this->pending_effect_entity_ = this->submitted_picker_entity_;
-        this->set_timeout("btnpr", 200, [this]() {
+        const bool legacy_indexed = !this->submitted_popup_known_ &&
+            (button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
+             button_type == button_type::modeMediaPlayer);
+        const auto generation = this->legacy_indexed_generation_;
+        this->set_timeout("btnpr", 200, [this, legacy_indexed, generation]() {
+          if (legacy_indexed && generation != this->legacy_indexed_generation_) return;
           this->button_press_timeout_set_ = false;
           this->process_button_press_(this->button_press_uuid_, this->button_press_type_,
                                       this->button_press_value_, true);
@@ -2744,6 +2760,14 @@ void NSPanelLovelace::on_entity_attribute_update_(
     entity->set_attribute(ha_attr, attr_value);
   }
   if (indexed_list && previous != entity->get_selection_options()) {
+    const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
+        entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
+    if (!this->submitted_popup_known_ && this->button_press_type_ == expected && this->button_press_uuid_ == entity_id) {
+      ++this->legacy_indexed_generation_;
+      this->cancel_timeout("btnpr");
+      this->button_press_timeout_set_ = false;
+      this->button_press_type_.clear();
+    }
     const bool canceled_target = this->popup_is_input_select_ &&
         std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this, entity](const DisplayCommand &frame) {
           return frame.popup_transition && frame.picker_entity == entity && frame.picker_uuid == this->popup_page_current_uuid_;
