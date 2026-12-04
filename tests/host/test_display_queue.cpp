@@ -17,6 +17,8 @@ struct QueuePanel : Panel {
   void refresh() { force_current_page_update_ = true; }
   void notify() { render_popup_notify_page_("", "", "alarm"); }
   bool invalid() const { return effect_picker_invalid_; }
+  void pending_cancel() { esp_sleep_timeout_ms_ = 70000; esp_sleep_start_ms_ = millis(); esp_sleep_handoff_pending_ = true; esp_sleep_cancel_pending_ = true; }
+  bool cancel_pending() const { return esp_sleep_cancel_pending_; }
   bool force() const { return force_current_page_update_; }
   void bookmark(render_page_option option, size_t index) { page_mgr_.bookmark_page((uint8_t) option, index); }
   std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
@@ -270,5 +272,44 @@ int main() {
   host_millis += 100; sleep.loop();
   sleep.loop();
   check(!std::get<5>(sleep.state()), "TFT countdown cancellation retries after drain");
+  for (int count : {0, 30}) {
+    QueuePanel rx;
+    rx.create_page<EntitiesCard>("p", "Page", 0);
+    rx.create_page<Screensaver>("screen")->set_sleep_timeout(0); rx.bookmark(render_page_option::screensaver_page, 1);
+    for (int i = 0; i < count; ++i) rx.send_display_command("old" + std::to_string(i));
+    rx.pending_cancel();
+    rx.feed(Panel::encode("event,sleepReached,cardGrid"));
+    check(!rx.cancel_pending() && !std::get<5>(rx.state()) && std::get<3>(rx.state()) == 0, "sleepReached retires pending sleep independently of admission");
+    for (int i = 0; i < 36; ++i) { host_millis += 100; rx.loop(); }
+    std::vector<uint8_t> expected_wire;
+    for (int i = 0; i < count; ++i) { auto f = Panel::encode("old" + std::to_string(i)); expected_wire.insert(expected_wire.end(), f.begin(), f.end()); }
+    if (count == 0) for (const std::string s : {"pageType~screensaver", "timeout~0", "weatherUpdate"}) { auto f = Panel::encode(s); expected_wire.insert(expected_wire.end(), f.begin(), f.end()); }
+    check(rx.tx == expected_wire, count ? "rejected screensaver emits no stale timeout" : "sleepReached emits only screensaver timeout");
+  }
+  for (bool sleep_first : {false, true}) {
+    QueuePanel mixed; mixed.create_page<EntitiesCard>("p", "Page", 0); mixed.pending_cancel();
+    auto touch = Panel::encode("event,buttonPress2,light.test,onOff,1");
+    auto reached = Panel::encode("event,sleepReached,cardGrid");
+    auto frames = sleep_first ? reached : touch;
+    auto &second = sleep_first ? touch : reached;
+    frames.insert(frames.end(), second.begin(), second.end()); mixed.feed(frames);
+    for (int i = 0; i < 3; ++i) { host_millis += 100; mixed.loop(); }
+    check(mixed.tx.empty() && !mixed.cancel_pending() && std::get<3>(mixed.state()) == 0, "same-drain touch and sleep never emits stale cancellation");
+  }
+  QueuePanel repeated; repeated.create_page<EntitiesCard>("p", "Page", 0); repeated.pending_cancel();
+  auto touch = Panel::encode("event,buttonPress2,light.test,onOff,1"); auto touches = touch; touches.insert(touches.end(), touch.begin(), touch.end()); repeated.feed(touches);
+  for (int i = 0; i < 3; ++i) { host_millis += 100; repeated.loop(); }
+  check(repeated.tx == Panel::encode("timeout~0"), "repeated touches produce exactly one cancellation");
+  QueuePanel transition; transition.create_page<EntitiesCard>("p", "Page", 0); transition.create_page<EntitiesCard>("next", "Next", 10); transition.pending_cancel();
+  transition.feed(Panel::encode("event,buttonPress2,navNext,button"));
+  check(std::get<0>(transition.state()) == 1 && !transition.cancel_pending(), "navigation frame admits transition and retires cancellation");
+  for (int i = 0; i < 6; ++i) { host_millis += 100; transition.loop(); }
+  std::string next_paint;
+  transition.page_mgr_.find_page("next")->render(next_paint);
+  std::vector<uint8_t> transition_wire;
+  for (const auto &payload : {std::string("pageType~cardEntities"), std::string("timeout~10"), next_paint}) {
+    auto frame = Panel::encode(payload); transition_wire.insert(transition_wire.end(), frame.begin(), frame.end());
+  }
+  check(transition.tx == transition_wire, "admitted page transition emits only its exact batch, without stale cancellation");
   return failures ? 1 : 0;
 }
