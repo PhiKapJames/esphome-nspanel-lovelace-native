@@ -1754,6 +1754,14 @@ bool NSPanelLovelace::send_display_command(const std::string &command) {
   if (admitted && command.rfind("pageType~", 0) == 0 && !this->command_queue_.empty()) {
     for (auto &frame : this->command_queue_) frame.picker_refresh = false;
     this->command_queue_.back().popup_transition = true;
+    this->light_refresh_pending_ = false;
+    const auto size = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &frame) { return frame.light_refresh; }), this->command_queue_.end());
+    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (!this->popup_is_input_select_ && item != nullptr && item->is_type(entity_type::light))
+      this->popup_page_current_uuid_.clear();
   }
   return admitted;
 }
