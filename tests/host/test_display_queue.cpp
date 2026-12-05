@@ -2102,6 +2102,41 @@ int main() {
     host_millis = saved_millis;
   }
 
+  // Full screensaver page batch clears stale status-only retry pending
+  {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto e = p.create_entity("sensor.outside_full");
+    auto *scr = static_cast<Screensaver *>(p.create_page<Screensaver>("screen"));
+    scr->set_icon_left(std::make_shared<StatusIconItem>("i", e));
+    p.bookmark(render_page_option::screensaver_page, 1);
+    p.go(render_page_option::screensaver_page);
+    while (p.queued()) p.drain_one();
+    std::string weather; scr->render(weather);
+    std::string status; scr->render_status_update(status);
+    p.tx.clear();
+    for (int i = 0; i < 31; ++i) p.send_display_command("d" + std::to_string(i));
+    p.refresh();
+    p.loop();
+    check(p.status_retry_pending(), "status-only retry pending before full page batch");
+    // drain to make room, then perform a successful full page batch (redraw)
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    p.redraw();
+    check(!p.status_retry_pending(), "full screensaver page batch clears status-only retry pending");
+    // trigger a state change and assert a weatherUpdate is emitted again (not status-only)
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    p.refresh();
+    p.loop();
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    { auto f = Panel::encode(weather); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode(status); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, "state change after full page batch renders weather then status");
+    host_millis = saved_millis;
+  }
+
   // Screensaver weather loss after eviction: evicted optional weather must not be skipped by status-only retry
   for (int site = 0; site < 2; ++site) {
     const auto saved_millis = host_millis;

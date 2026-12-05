@@ -136,8 +136,9 @@ uint64_t host_millis = 0;
 uint32_t millis() { return static_cast<uint32_t>(host_millis); }
 uint64_t millis_64() { return host_millis; }
 int host_reboot_calls = 0;
+int host_feed_wdt_calls = 0;
 struct HostApp {
-  void feed_wdt() {}
+  void feed_wdt() { ++host_feed_wdt_calls; }
   std::function<void()> teardown;
   void safe_reboot() {
     ++host_reboot_calls;

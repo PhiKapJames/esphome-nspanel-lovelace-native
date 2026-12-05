@@ -818,6 +818,7 @@ bool NSPanelLovelace::render_page_batch_(Page *page, bool preserve_timeout) {
   }
   const bool departing = page != this->page_mgr_.current_page();
   if (!this->admit_display_batch_(commands, departing)) return false;
+  this->screensaver_status_retry_pending_ = false;
   if (!preserve_timeout) ++this->timeout_generation_;
   this->command_queue_[this->command_queue_.size() - commands.size()].popup_transition = true;
   this->lifecycle_screensaver_due_ = false;

@@ -21,6 +21,7 @@ struct UploadEndPanel : Panel {
 static void reset_state() {
   host_millis = 0;
   host_reboot_calls = 0;
+  host_feed_wdt_calls = 0;
   host_delay_hook = {};
   host_read_byte_hook = {};
 }
@@ -105,6 +106,11 @@ int main() {
     assert(ok);
     assert(host_reboot_calls == 1);
     assert(!p.is_updating_);
+    const int feeds = host_feed_wdt_calls;
+    assert(feeds > 0);
+    // Capped 256-byte passes: not one unbounded pass, not per-byte feeding.
+    assert(feeds >= (5000 + 7) / 256);
+    assert(feeds <= (5000 + 7) / 256 + 2);
   }
 
   // Deadline crossing during RX must not accept a match.
