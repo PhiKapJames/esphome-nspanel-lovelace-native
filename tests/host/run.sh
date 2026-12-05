@@ -13,7 +13,7 @@ status=0
 # The weather panel tests compare production date keys against localtime under
 # a known timezone.
 export TZ=UTC
-for test in test_helpers test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_upload_response test_upload_http test_upload_job test_upload_worker; do
+for test in test_helpers test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_upload_response test_upload_http test_upload_job test_upload_worker test_upload_worker_idf; do
   echo "--- $test ---"
   want_json=no
   json_flags=""
@@ -36,6 +36,9 @@ for test in test_helpers test_display_dim test_process_command test_weather_fore
   fi
   if [ "$test" = test_upload_worker ]; then
     json_flags="-DUSE_NSPANEL_TFT_UPLOAD -DNSPANEL_TFT_UPLOAD_HARDENED"
+  fi
+  if [ "$test" = test_upload_worker_idf ]; then
+    json_flags="-DUSE_NSPANEL_TFT_UPLOAD -DNSPANEL_TFT_UPLOAD_HARDENED -I$here/idf_fake"
   fi
   # The ArduinoJson-consuming apply_weather_forecast leg runs only when the
   # caller points at the real ArduinoJson 7 include directory (the firmware

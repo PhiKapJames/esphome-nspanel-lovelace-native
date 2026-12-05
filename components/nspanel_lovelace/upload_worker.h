@@ -8,7 +8,7 @@
 //
 // The mutex, clock, notification and fetch are supplied by the Hooks policy so
 // the state machine is testable on the host with a fake clock, a fake task
-// boundary and an injected fetch. No production hook binding is provided.
+// boundary and an injected fetch. The IDF binding is not wired into production.
 #if defined(USE_NSPANEL_TFT_UPLOAD) && defined(NSPANEL_TFT_UPLOAD_HARDENED)
 
 #include <cstddef>
