@@ -444,6 +444,38 @@ static void test_startup_noise_backlog_preserves_marker_across_steps() {
   assert(t.abort_calls == 0);
 }
 
+static void test_startup_marker_split_on_16_byte_cap_with_queued_tail() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t, /*deadline_ms=*/1000, /*startup_deadline_ms=*/500);
+  assert(s.begin("https://x/fw.tft", 4096, 1000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(4096, 4096, "\"v1\"");
+  s.step();  // stage + send
+  t.reply_window_complete = true;
+  push(t, {0x05});
+  s.step();  // final advance -> waiting startup
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  t.reply_window_complete = false;
+
+  for (int i = 0; i < 14; ++i) t.bytes.push_back(0x42);  // 14 noise bytes
+  push(t, {0x88, 0xFF, 0xFF, 0xFF});  // marker splits across the 16-byte cap
+  for (int i = 0; i < 10; ++i) t.bytes.push_back(0x33);  // queued tail >16 total
+
+  const int before = t.read_calls;
+  s.step();  // 14 noise + first 2 marker bytes = cap
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  assert(!s.confirmed());
+  assert(t.abort_calls == 0);
+  assert(t.read_calls - before <= 16);
+  assert(t.bytes.size() == 12);  // 2 marker bytes + 10 tail remain
+
+  s.step();  // remaining marker bytes complete the marker
+  assert(s.state() == HardenedUploadSessionState::CONFIRMED);
+  assert(s.confirmed());
+  assert(t.abort_calls == 0);
+  assert(t.bytes.size() == 10);  // tail retained, not drained
+}
+
 int main() {
   test_normal_multi_block_completion();
   test_failed_staging_no_side_effects();
@@ -459,5 +491,6 @@ int main() {
   test_followup_mismatch_never_sent();
   test_first_malformed_buffer_no_display_mutation();
   test_startup_noise_backlog_preserves_marker_across_steps();
+  test_startup_marker_split_on_16_byte_cap_with_queued_tail();
   puts("ok    upload session");
 }

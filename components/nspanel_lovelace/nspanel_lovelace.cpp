@@ -17,6 +17,9 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/util.h"
 #include "esphome/core/version.h"
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+#include "upload_worker_idf.h"
+#endif
 
 #include "cards.h"
 #include "card_items.h"
@@ -70,6 +73,14 @@ void NSPanelLovelace::setup() {
 #ifdef USE_NSPANEL_TFT_UPLOAD
   // Member is only declared when the uploader is compiled in.
   this->default_baud_rate_ = this->parent_->get_baud_rate();
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  // Bind worker ownership to the scheduler/loop domain; monotonic clock is
+  // esp_timer (same source used by the worker). Public action remains fail-closed.
+  this->hardened_upload_worker_ready_ = upload_worker_init();
+  if (!this->hardened_upload_worker_ready_) {
+    ESP_LOGE(TAG, "Hardened TFT upload worker init failed; upload remains fail-closed");
+  }
+#endif
 #endif
 
   this->restore_state_();
@@ -362,6 +373,10 @@ void NSPanelLovelace::loop() {
   this->observe_picker_connection_();
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   this->observe_weather_restart_ha_();
+#endif
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  // Scheduler/loop-driven ownership seam. No public action starts a session yet.
+  this->hardened_upload_tick_();
 #endif
 #ifdef USE_NSPANEL_TFT_UPLOAD
   if (this->is_updating_ || this->reparse_mode_) {

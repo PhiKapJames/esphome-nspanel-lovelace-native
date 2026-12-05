@@ -527,6 +527,10 @@ protected:
   bool upload_first_chunk_sent_ = false;
   int upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start);
   bool upload_end_(bool successful);
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  void hardened_upload_tick_();
+  bool hardened_upload_worker_ready_{false};
+#endif
 #endif // USE_NSPANEL_TFT_UPLOAD
 };
 
