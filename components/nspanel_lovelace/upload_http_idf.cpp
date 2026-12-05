@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
-#include "esphome/core/application.h"
 
 namespace esphome {
 namespace nspanel_lovelace {
@@ -79,11 +78,8 @@ bool fetch_upload_block(const std::string &url, uint32_t start, uint32_t end, ui
   if (esp_http_client_set_header(client.handle, "Range", range) != ESP_OK ||
       esp_http_client_set_header(client.handle, "Accept-Encoding", "identity") != ESP_OK ||
       (!first && esp_http_client_set_header(client.handle, "If-Range", pin.c_str()) != ESP_OK)) return false;
-  App.feed_wdt();
   if (esp_http_client_open(client.handle, 0) != ESP_OK) return false;
-  App.feed_wdt();
   int64_t length = esp_http_client_fetch_headers(client.handle);
-  App.feed_wdt();
   metadata.response.status = esp_http_client_get_status_code(client.handle);
   uint32_t total = 0;
   if (length < 0 || metadata.invalid || esp_http_client_is_chunked_response(client.handle) ||
@@ -91,9 +87,7 @@ bool fetch_upload_block(const std::string &url, uint32_t start, uint32_t end, ui
       !validate_upload_response(metadata.response, start, end, expected_total, pin, total)) return false;
   uint32_t received = 0;
   while (received < metadata.response.length) {
-    App.feed_wdt();
     int n = esp_http_client_read(client.handle, reinterpret_cast<char *>(buffer + received), metadata.response.length - received);
-    App.feed_wdt();
     if (n <= 0 || static_cast<uint32_t>(n) > metadata.response.length - received) return false;
     received += n;
   }

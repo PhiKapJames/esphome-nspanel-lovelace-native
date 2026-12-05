@@ -9,7 +9,8 @@
 #include <vector>
 
 using namespace esphome::nspanel_lovelace;
-namespace esphome { Application App; void Application::feed_wdt() {} }
+static int watchdog_feeds = 0;
+namespace esphome { Application App; void Application::feed_wdt() { ++watchdog_feeds; } }
 struct Fixture {
   esp_http_client_config_t config{};
   std::vector<std::pair<std::string, std::string>> headers;
@@ -45,6 +46,7 @@ bool run(UploadBlock &block, uint8_t *buffer) { return fetch_upload_block("https
 int main() {
   uint8_t buffer[4096] = {}; UploadBlock block{};
   reset(); assert(run(block, buffer));
+  assert(watchdog_feeds == 0);
   assert(block.total == 5000 && block.length == 4096 && block.etag == "\"v1\"" && buffer[4095] == 'x');
   assert(f.config.crt_bundle_attach == esp_crt_bundle_attach && !f.config.skip_cert_common_name_check && f.config.disable_auto_redirect);
   assert(f.sent[0] == std::make_pair(std::string("Range"), std::string("bytes=0-4095")));
