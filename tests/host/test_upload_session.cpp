@@ -414,6 +414,36 @@ static void test_first_malformed_buffer_no_display_mutation() {
   assert(t2.send_calls == 0);
 }
 
+static void test_startup_noise_backlog_preserves_marker_across_steps() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t, /*deadline_ms=*/1000, /*startup_deadline_ms=*/500);
+  assert(s.begin("https://x/fw.tft", 4096, 1000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(4096, 4096, "\"v1\"");
+  s.step();  // stage + send
+  t.reply_window_complete = true;
+  push(t, {0x05});
+  s.step();  // final advance -> waiting startup
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  t.reply_window_complete = false;
+
+  for (int i = 0; i < 20; ++i) t.bytes.push_back(0x42);  // noise backlog > read cap
+  push(t, {0x88, 0xFF, 0xFF, 0xFF});  // valid marker after backlog
+
+  const int before = t.read_calls;
+  s.step();  // consumes at most cap, no abort/confirm
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  assert(!s.confirmed());
+  assert(t.abort_calls == 0);
+  assert(t.read_calls - before <= 16);
+  assert(!t.bytes.empty());  // marker still pending
+
+  s.step();  // continues scanning, finds marker
+  assert(s.state() == HardenedUploadSessionState::CONFIRMED);
+  assert(s.confirmed());
+  assert(t.abort_calls == 0);
+}
+
 int main() {
   test_normal_multi_block_completion();
   test_failed_staging_no_side_effects();
@@ -428,5 +458,6 @@ int main() {
   test_overlong_and_noisy_input_fail_closed();
   test_followup_mismatch_never_sent();
   test_first_malformed_buffer_no_display_mutation();
+  test_startup_noise_backlog_preserves_marker_across_steps();
   puts("ok    upload session");
 }

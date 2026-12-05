@@ -145,11 +145,7 @@ template <typename Transport> class HardenedUploadSession {
         return true;
       }
     }
-    uint8_t extra;
-    if (this->t_.read_byte(extra)) {
-      // Cap left unread bytes in startup phase; fail closed.
-      return false;
-    }
+    // Cap reached: preserve parser state and continue scanning on next step.
     return true;
   }
 
