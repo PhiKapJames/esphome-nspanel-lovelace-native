@@ -32,7 +32,6 @@ struct QueuePanel : Panel {
   std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
   bool render_item_update(bool optional = false) { return render_item_update_(page_mgr_.current_page(), optional); }
   bool status_retry_pending() const { return screensaver_status_retry_pending_; }
-  void set_status_retry_pending(bool v) { screensaver_status_retry_pending_ = v; }
   bool admit_batch(const std::vector<std::string> &commands, bool retire_unlock_clear = false) {
     return admit_display_batch_(commands, retire_unlock_clear);
   }
@@ -121,6 +120,22 @@ int main() {
     if (mode != 0) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), f.begin(), f.end()); }
     check(bounded && p.tx == wire && p.queued() == 0, mode == 0 ? "raw page suppresses debounced old-card exact wire" : mode == 1 ? "raw detail preserves debounced popup exact wire" : "rejected raw page preserves debounced popup exact wire");
     host_millis = saved_millis;
+  }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("sensor.screensaver_non_status");
+    p.create_page<Screensaver>("screen");
+    p.bookmark(render_page_option::screensaver_page, 0);
+    p.go(render_page_option::screensaver_page);
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    p.refresh();
+    check(p.force(), "screensaver forced redraw pending before non-status update");
+    p.on_entity_attribute_update_("sensor.screensaver_non_status", "state", "1");
+    auto callback = p.timeouts.extract("sensor.screensaver_non_status");
+    check(!callback.empty(), "non-status screensaver update schedules debounce");
+    if (!callback.empty()) callback.mapped()();
+    check(p.force(), "non-status screensaver debounce keeps forced redraw pending");
   }
   for (bool evict : {false, true}) {
     const auto saved_millis = host_millis;

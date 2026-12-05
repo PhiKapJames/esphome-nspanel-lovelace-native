@@ -22,6 +22,7 @@ static void reset_state() {
   host_millis = 0;
   host_reboot_calls = 0;
   host_delay_hook = {};
+  host_read_byte_hook = {};
 }
 
 static void init_panel(UploadEndPanel &p) {
@@ -112,15 +113,20 @@ int main() {
     UploadEndPanel p;
     init_panel(p);
     for (int i = 0; i < 300; ++i) p.rx.push_back(static_cast<uint8_t>('x'));
-    push_bytes(p, "startup"); // marker is in RX but deadline will cross before it is accepted
-    host_delay_hook = [](int ms) {
-      host_millis += static_cast<uint64_t>(ms);
-      host_millis = 180001; // cross deadline during drain window
-      host_delay_hook = [](int ms2) { host_millis += static_cast<uint64_t>(ms2); };
+    push_bytes(p, "startup"); // marker is in RX but deadline crosses as final byte is returned
+    host_read_byte_hook = [](uint8_t value) {
+      if (value == static_cast<uint8_t>('p')) {
+        host_millis = 180001; // cross deadline during byte drain
+        host_read_byte_hook = {};
+      }
     };
+    host_delay_hook = [](int ms) { host_millis += static_cast<uint64_t>(ms); };
+
     const bool ok = p.upload_end_(true);
+
     assert(!ok);
     assert(host_reboot_calls == 0);
+    assert(!p.is_updating_);
     assert(p.tft_startup_unconfirmed_);
   }
 

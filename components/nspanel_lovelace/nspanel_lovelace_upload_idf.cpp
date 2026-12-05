@@ -218,7 +218,6 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
 }
 
 bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/) {
-  this->tft_startup_unconfirmed_ = false;
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   if (this->weather_stall_restart_committed_) {
     ESP_LOGW(TAG, "TFT upload refused: forecast stall restart committed");
@@ -232,6 +231,7 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     ESP_LOGW(TAG, "Currently uploading");
     return false;
   }
+  this->tft_startup_unconfirmed_ = false;
 
   if (!network::is_connected()) {
     ESP_LOGE(TAG, "Network is not connected");

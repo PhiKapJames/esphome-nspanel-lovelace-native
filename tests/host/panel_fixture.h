@@ -41,6 +41,7 @@
 inline void gpio_set_level(int, int) {}
 static std::function<void(int)> host_delay_hook;
 inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
+static std::function<void(uint8_t)> host_read_byte_hook;
 
 #include "host_time.h"
 namespace esphome {
@@ -126,6 +127,7 @@ struct UARTDevice {
     if (rx.empty()) return false;
     *value = rx.front();
     rx.pop_front();
+    if (host_read_byte_hook) host_read_byte_hook(*value);
     return true;
   }
 };
