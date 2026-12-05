@@ -531,6 +531,15 @@ int main() {
   test_expired_block_fails();
   test_bounded_resume();
   test_missing_restart_times_out();
+  test_split_resume_embedded_ack_while_window_open();
+  test_temporary_no_data_while_window_open();
+  test_truncated_at_true_close_fails_closed();
+  test_empty_at_true_close_fails_closed();
+  test_overlong_and_noisy_input_fail_closed();
+  test_followup_mismatch_never_sent();
+  test_first_malformed_buffer_no_display_mutation();
+  test_startup_noise_backlog_preserves_marker_across_steps();
+  test_startup_marker_split_on_16_byte_cap_with_queued_tail();
   test_pending_handshake_keeps_first_block_owned();
   test_pending_handshake_failure_aborts();
   std::puts("ok");

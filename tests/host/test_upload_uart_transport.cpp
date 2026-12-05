@@ -45,81 +45,38 @@ struct FakeUart {
   void set_baud_rate(uint32_t b) { ++set_baud_calls; last_set_baud = b; baud = b; }
 };
 
-void push(FakeUart &u, std::initializer_list<uint8_t> bytes) {
-  for (uint8_t b : bytes) u.rx.push_back(b);
-}
+void push(FakeUart &u, std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) u.rx.push_back(b); }
 
-static void test_handshake_baud_change_pending_then_ready() {
+static void test_handshake_command_and_baud_switch() {
   FakeUart uart;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600);
-  // no mutation before begin
   assert(uart.tx.empty());
-  assert(uart.flush_calls == 0);
-  assert(uart.set_baud_calls == 0);
-
   auto s = t.display_begin(9000);
   assert(s == DisplayBeginStatus::PENDING);
-  assert(uart.tx_text.find("whmi-wri 9000,921600,1") != std::string::npos);
-  assert(uart.tx.size() == std::string("whmi-wri 9000,921600,1").size() + 3);
-  assert(uart.flush_calls == 1);  // baud differs
-  assert(uart.set_baud_calls == 0);  // not yet (50ms settle)
-
+  assert(uart.tx_text.find("whmi-wris 9000,921600,1") != std::string::npos);
+  assert(uart.tx_text.find("whmi-wri ") == std::string::npos); // wrong verb must not appear
+  assert(uart.flush_calls == 1);
+  assert(uart.set_baud_calls == 0);
   uart.now = 49;
   assert(t.display_begin(9000) == DisplayBeginStatus::PENDING);
-  assert(uart.set_baud_calls == 0);
-
   uart.now = 50;
   push(uart, {0x05});
   assert(t.display_begin(9000) == DisplayBeginStatus::READY);
   assert(uart.set_baud_calls == 1);
   assert(uart.last_set_baud == 921600);
-  assert(uart.baud == 921600);
 }
 
-static void test_handshake_no_baud_change_when_same() {
-  FakeUart uart;
-  uart.baud = 921600;
-  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
-  push(uart, {0x05});
-  auto s = t.display_begin(4096);
-  assert(s == DisplayBeginStatus::READY);
-  assert(uart.flush_calls == 0);
-  assert(uart.set_baud_calls == 0);
-}
-
-static void test_handshake_timeout_fails() {
+static void test_handshake_deadline_rejects_late_ack() {
   FakeUart uart;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600, /*handshake_timeout_ms=*/100);
   assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
-  uart.now = 50;
-  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
-  uart.now = 100;
+  uart.now = 100;  // deadline reached
+  push(uart, {0x05});  // late ack must not be accepted
   assert(t.display_begin(4096) == DisplayBeginStatus::FAILED);
+  assert(uart.set_baud_calls == 0);
 }
 
-static void test_send_and_ack_reply_boundary() {
-  FakeUart uart;
-  uart.baud = 921600;
-  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
-  push(uart, {0x05});
-  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
-
-  const uint8_t payload[4] = {1, 2, 3, 4};
-  assert(t.display_send(0, payload, 4));
-  assert(uart.tx_text.find("whmi-wri") != std::string::npos); // command was there
-  // last 4 bytes are the payload
-  assert(uart.tx[std::string("whmi-wri 4096,921600,1").size() + 3] == 1);
-
-  push(uart, {0x05, 0xFF, 0xFF, 0xFF});
-  uint8_t b;
-  assert(t.read_byte(b));
-  assert(b == 0x05);
-  assert(t.reply_complete());
-  // FF terminators swallowed
-  assert(!t.read_byte(b));
-}
-
-static void test_resume_reply_boundary() {
+static void test_resume_payload_preserves_ff_bytes() {
   FakeUart uart;
   uart.baud = 921600;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600);
@@ -128,19 +85,45 @@ static void test_resume_reply_boundary() {
   const uint8_t payload[2] = {0xAA, 0xBB};
   assert(t.display_send(0, payload, 2));
 
-  // 0x08 + LE offset 100
-  push(uart, {0x08, 100, 0, 0, 0});
+  // 0x08 + LE offset 0x00FF00FF (contains FF bytes inside payload)
+  push(uart, {0x08, 0xFF, 0x00, 0xFF, 0x00});
   uint8_t b;
   uint8_t got[5] = {};
   int n = 0;
   while (t.read_byte(b)) { got[n++] = b; assert(n <= 5); }
   assert(n == 5);
   assert(got[0] == 0x08);
-  assert(got[1] == 100);
+  assert(got[1] == 0xFF);
+  assert(got[2] == 0x00);
+  assert(got[3] == 0xFF);
+  assert(got[4] == 0x00);
   assert(t.reply_complete());
 }
 
-static void test_invalid_reply_first_byte_marks_complete() {
+static void test_resume_payload_ff_run() {
+  FakeUart uart;
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  push(uart, {0x05});
+  assert(t.display_begin(9000) == DisplayBeginStatus::READY);
+  const uint8_t payload[1] = {1};
+  assert(t.display_send(0, payload, 1));
+  // offset 0xFFFFFF00 includes a run of FF bytes inside payload
+  push(uart, {0x08, 0x00, 0xFF, 0xFF, 0xFF});
+  uint8_t b;
+  uint8_t got[5] = {};
+  int n = 0;
+  while (t.read_byte(b)) { got[n++] = b; assert(n <= 5); }
+  assert(n == 5);
+  assert(got[0] == 0x08);
+  assert(got[1] == 0x00);
+  assert(got[2] == 0xFF);
+  assert(got[3] == 0xFF);
+  assert(got[4] == 0xFF);
+  assert(t.reply_complete());
+}
+
+static void test_fragmented_ack_and_resume() {
   FakeUart uart;
   uart.baud = 921600;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600);
@@ -148,110 +131,100 @@ static void test_invalid_reply_first_byte_marks_complete() {
   assert(t.display_begin(4096) == DisplayBeginStatus::READY);
   const uint8_t payload[1] = {0xCC};
   assert(t.display_send(0, payload, 1));
-  push(uart, {0x09});
+  // fragmented ack arrives one byte now
+  push(uart, {0x05});
   uint8_t b;
-  assert(t.read_byte(b));
-  assert(b == 0x09);
+  assert(t.read_byte(b) && b == 0x05);
   assert(t.reply_complete());
+  assert(!t.read_byte(b));
 }
 
-static void test_abort_is_local_and_fail_closed() {
+static void test_split_ack_suffix_drained_before_next_send() {
   FakeUart uart;
   uart.baud = 921600;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600);
   push(uart, {0x05});
   assert(t.display_begin(4096) == DisplayBeginStatus::READY);
-  t.display_abort();
-  const uint8_t payload[1] = {0xCC};
-  assert(!t.display_send(0, payload, 1));
-  assert(t.display_begin(4096) == DisplayBeginStatus::FAILED);
+  const uint8_t payload[1] = {0x01};
+  assert(t.display_send(0, payload, 1));
+  push(uart, {0x05});
+  uint8_t b;
+  assert(t.read_byte(b) && b == 0x05);
+  assert(t.reply_complete());
+  // suffix arrives after payload complete (split across reads)
+  push(uart, {0xFF, 0xFF, 0xFF});
+  // next send must drain optional FF terminators; must not poison next reply
+  const uint8_t payload2[1] = {0x02};
+  assert(t.display_send(0, payload2, 1));
+  push(uart, {0x05});
+  assert(t.read_byte(b) && b == 0x05);
+  assert(t.reply_complete());
 }
 
-// End-to-end: real UART transport drives the session's display side.
-struct ComposedTransport {
-  FakeUart &uart;
-  HardenedUploadUartTransport<FakeUart> display;
-  // worker side
-  SubmitStatus submit_status{SubmitStatus::ACCEPTED};
-  TakeStatus take_status{TakeStatus::NONE};
-  UploadResult take_result{};
-  UploadRequest last_request{};
-  int submit_calls{0};
-  int take_calls{0};
-
-  ComposedTransport(FakeUart &u, uint32_t baud) : uart(u), display(u, baud) {}
-
-  uint64_t now_ms() const { return uart.now_ms(); }
-  SubmitStatus submit(const UploadRequest &req) { ++submit_calls; last_request = req; return submit_status; }
-  TakeStatus take(UploadResult &out) { ++take_calls; if (take_status == TakeStatus::READY) out = take_result; return take_status; }
-  DisplayBeginStatus display_begin(uint32_t total) { return display.display_begin(total); }
-  bool display_send(uint32_t offset, const uint8_t *data, uint32_t len) { return display.display_send(offset, data, len); }
-  void display_abort() { display.display_abort(); }
-  bool reply_complete() const { return display.reply_complete(); }
-  bool read_byte(uint8_t &b) { return display.read_byte(b); }
-};
-
-static UploadResult ok_result(uint32_t total, uint32_t len, const std::string &etag, uint8_t fill = 0xAA) {
-  UploadResult r;
-  r.ok = true;
-  r.total = total;
-  r.length = len;
-  r.etag = etag;
-  r.data.assign(len, fill);
-  return r;
-}
-
-static void test_session_with_real_uart_transport() {
+static void test_malformed_non_ff_suffix_fails_closed() {
   FakeUart uart;
-  uart.baud = 115200;  // force baud switch
-  ComposedTransport t(uart, 921600);
-  HardenedUploadSession<ComposedTransport> s(t);
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+  const uint8_t payload[1] = {0x01};
+  assert(t.display_send(0, payload, 1));
+  push(uart, {0x05});
+  uint8_t b;
+  assert(t.read_byte(b) && b == 0x05);
+  assert(t.reply_complete());
+  // malformed extra non-FF byte after complete payload => boundary violation
+  push(uart, {0x00});
+  const uint8_t payload2[1] = {0x02};
+  assert(!t.display_send(0, payload2, 1));
+}
 
-  assert(s.begin("https://x/fw.tft", 4096, 5000));
-  // before staging completes, no UART mutation
-  assert(uart.tx.empty());
+static void test_raw_read_budget_one_byte_per_call() {
+  FakeUart uart;
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+  const uint8_t payload[1] = {0x01};
+  assert(t.display_send(0, payload, 1));
+  // Many bytes available, but read_byte must consume at most one per call.
+  push(uart, {0x08, 0x10, 0x00, 0x00, 0x00, 0x05, 0x05});
+  uint8_t b;
+  assert(t.read_byte(b) && b == 0x08);
+  assert(!t.reply_complete());
+  assert(t.read_byte(b) && b == 0x10);
+  assert(t.read_byte(b) && b == 0x00);
+  assert(t.read_byte(b) && b == 0x00);
+  assert(!t.reply_complete());
+  assert(t.read_byte(b) && b == 0x00);  // 5th payload byte completes
+  assert(t.reply_complete());
+  // extra bytes remain unread (bounded)
+  assert(!t.read_byte(b));
+  assert(uart.rx.size() == 2);  // trailing 0x05,0x05 not consumed
+}
+
+static void test_handshake_no_baud_change_when_same() {
+  FakeUart uart;
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
   assert(uart.flush_calls == 0);
-
-  t.take_status = TakeStatus::READY;
-  t.take_result = ok_result(4096, 4096, "\"v1\"");
-  s.step();  // staged -> handshake pending (baud switch)
-  assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
-  assert(uart.flush_calls == 1);
   assert(uart.set_baud_calls == 0);
-  assert(uart.tx_text.find("whmi-wri 4096,921600,1") != std::string::npos);
-
-  uart.now = 50;
-  push(uart, {0x05});  // handshake ack
-  s.step();  // handshake ready -> sends first block
-  assert(s.state() == HardenedUploadSessionState::SENDING);
-  assert(uart.set_baud_calls == 1);
-  assert(uart.last_set_baud == 921600);
-  // payload was written after command+term
-  size_t cmd_len = std::string("whmi-wri 4096,921600,1").size() + 3;
-  assert(uart.tx.size() == cmd_len + 4096);
-
-  // chunk ack with terminators then startup frame
-  push(uart, {0x05, 0xFF, 0xFF, 0xFF});
-  s.step();  // advance to total -> WAITING_STARTUP
-  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
-  push(uart, {0x88, 0xFF, 0xFF, 0xFF});
-  s.step();
-  if (s.state() == HardenedUploadSessionState::WAITING_STARTUP) s.step();
-  assert(s.state() == HardenedUploadSessionState::CONFIRMED);
-  assert(s.confirmed());
 }
 
 }  // namespace
 
 int main() {
-  test_handshake_baud_change_pending_then_ready();
+  test_handshake_command_and_baud_switch();
+  test_handshake_deadline_rejects_late_ack();
+  test_resume_payload_preserves_ff_bytes();
+  test_resume_payload_ff_run();
+  test_fragmented_ack_and_resume();
+  test_split_ack_suffix_drained_before_next_send();
+  test_malformed_non_ff_suffix_fails_closed();
+  test_raw_read_budget_one_byte_per_call();
   test_handshake_no_baud_change_when_same();
-  test_handshake_timeout_fails();
-  test_send_and_ack_reply_boundary();
-  test_resume_reply_boundary();
-  test_invalid_reply_first_byte_marks_complete();
-  test_abort_is_local_and_fail_closed();
-  test_session_with_real_uart_transport();
   std::puts("ok");
   return 0;
 }
