@@ -483,7 +483,10 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     static constexpr size_t kStartupNeedleLen = 7;  // "startup"
     while (millis() - wait_start < kDisplayStartupWaitMs && recv_string.find("startup") == std::string::npos) {
       uint8_t c;
-      while (this->available() && this->read_byte(&c)) {
+      size_t drained = 0;
+      while (drained < 256 && this->available() && this->read_byte(&c)) {
+        ++drained;
+        if (millis() - wait_start >= kDisplayStartupWaitMs) break;
         recv_string += static_cast<char>(c);
         if (recv_string.find("startup") != std::string::npos) break;
         if (recv_string.size() > kStartupWindow) {
@@ -491,12 +494,11 @@ bool NSPanelLovelace::upload_end_(bool successful) {
           const size_t keep = kStartupWindow - (kStartupNeedleLen - 1);
           recv_string.erase(0, recv_string.size() - keep);
         }
-        if (millis() - wait_start >= kDisplayStartupWaitMs) break;
       }
       if (recv_string.find("startup") != std::string::npos) break;
       if (millis() - wait_start >= kDisplayStartupWaitMs) break;
-      vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
       App.feed_wdt();
+      vTaskDelay(pdMS_TO_TICKS(drained == 0 ? 50 : 1));  // NOLINT
     }
     const bool saw_startup = recv_string.find("startup") != std::string::npos;
     ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", saw_startup ? "restarted" : "gave no startup message", millis() - wait_start);

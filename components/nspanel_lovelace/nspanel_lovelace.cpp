@@ -1684,6 +1684,7 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
     if (evicted_plain_optional) {
       this->force_current_page_update_ = true;
       this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      this->screensaver_status_retry_pending_ = false;
     }
   }
   this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned, unlock_clear});
@@ -1727,6 +1728,7 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
   if (evicted_plain_optional) {
     this->force_current_page_update_ = true;
     this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+    this->screensaver_status_retry_pending_ = false;
   }
   for (const auto &command : commands) this->command_queue_.push_back({command, false});
   if (!commands.empty()) ++this->display_queue_revision_;

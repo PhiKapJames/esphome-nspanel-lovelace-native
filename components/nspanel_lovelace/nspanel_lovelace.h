@@ -303,6 +303,9 @@ public:
   bool upload_tft(const std::string &url);
   /// True when the last upload ended without a confirmed display startup message.
   bool tft_startup_unconfirmed() const { return this->tft_startup_unconfirmed_; }
+  /// Clear the startup-unconfirmed latch. Use only to start an explicit new
+  /// recovery service call; never clear on the unconfirmed path of the same run.
+  void clear_tft_startup_unconfirmed() { this->tft_startup_unconfirmed_ = false; }
 #endif
 
 protected:

@@ -106,5 +106,33 @@ int main() {
     assert(!p.is_updating_);
   }
 
+  // Deadline crossing during RX must not accept a match.
+  {
+    reset_state();
+    UploadEndPanel p;
+    init_panel(p);
+    for (int i = 0; i < 300; ++i) p.rx.push_back(static_cast<uint8_t>('x'));
+    push_bytes(p, "startup"); // marker is in RX but deadline will cross before it is accepted
+    host_delay_hook = [](int ms) {
+      host_millis += static_cast<uint64_t>(ms);
+      host_millis = 180001; // cross deadline during drain window
+      host_delay_hook = [](int ms2) { host_millis += static_cast<uint64_t>(ms2); };
+    };
+    const bool ok = p.upload_end_(true);
+    assert(!ok);
+    assert(host_reboot_calls == 0);
+    assert(p.tft_startup_unconfirmed_);
+  }
+
+  // Explicit recovery: clear latch so a fresh service call can proceed.
+  {
+    reset_state();
+    UploadEndPanel p;
+    init_panel(p);
+    p.tft_startup_unconfirmed_ = true;
+    p.clear_tft_startup_unconfirmed();
+    assert(!p.tft_startup_unconfirmed_);
+  }
+
   puts("ok    upload end");
 }

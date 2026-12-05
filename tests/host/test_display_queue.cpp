@@ -30,6 +30,12 @@ struct QueuePanel : Panel {
   bool force() const { return force_current_page_update_; }
   void bookmark(render_page_option option, size_t index) { page_mgr_.bookmark_page((uint8_t) option, index); }
   std::vector<std::string> queued_payloads() const { std::vector<std::string> result; for (auto &c : command_queue_) result.push_back(c.payload); return result; }
+  bool render_item_update(bool optional = false) { return render_item_update_(page_mgr_.current_page(), optional); }
+  bool status_retry_pending() const { return screensaver_status_retry_pending_; }
+  void set_status_retry_pending(bool v) { screensaver_status_retry_pending_ = v; }
+  bool admit_batch(const std::vector<std::string> &commands, bool retire_unlock_clear = false) {
+    return admit_display_batch_(commands, retire_unlock_clear);
+  }
 };
 
 int main() {
@@ -2049,6 +2055,72 @@ int main() {
     wire.insert(wire.end(), expected_render.begin(), expected_render.end());
     check(!has_render_early || eviction == false, eviction ? "evicted card update not rendered before drain" : "saturated card update not rendered while full");
     check(p.tx == wire, eviction ? "evicted forced card redraw renders once after drain" : "saturated forced card redraw renders once after drain");
+    host_millis = saved_millis;
+  }
+
+  // Screensaver status-only retry: one free slot (weather admitted, status pending, then status on next slot)
+  {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto e = p.create_entity("sensor.outside");
+    auto *scr = static_cast<Screensaver *>(p.create_page<Screensaver>("screen"));
+    scr->set_icon_left(std::make_shared<StatusIconItem>("i", e));
+    p.bookmark(render_page_option::screensaver_page, 1);
+    p.go(render_page_option::screensaver_page);
+    while (p.queued()) p.drain_one();
+    std::string weather; scr->render(weather);
+    std::string status; scr->render_status_update(status);
+    p.tx.clear();
+    for (int i = 0; i < 31; ++i) p.send_display_command("d" + std::to_string(i));
+    p.refresh();
+    p.loop();
+    check(p.status_retry_pending(), "status-only retry pending after one-free-slot status rejection");
+    p.drain_one(); // free one slot
+    p.loop();      // retry status only
+    check(!p.status_retry_pending(), "status retry clears after status admitted");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("d" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode(weather); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode(status); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, "one free slot admits weather then retries status on next slot");
+    host_millis = saved_millis;
+  }
+
+  // Screensaver weather loss after eviction: evicted optional weather must not be skipped by status-only retry
+  for (int site = 0; site < 2; ++site) {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto e = p.create_entity(site == 0 ? "sensor.outside_evict_buf" : "sensor.outside_evict_batch");
+    auto *scr = static_cast<Screensaver *>(p.create_page<Screensaver>("screen"));
+    scr->set_icon_left(std::make_shared<StatusIconItem>("i", e));
+    p.bookmark(render_page_option::screensaver_page, 1);
+    p.go(render_page_option::screensaver_page);
+    while (p.queued()) p.drain_one();
+    std::string weather; scr->render(weather);
+    std::string status; scr->render_status_update(status);
+    p.tx.clear();
+    for (int i = 0; i < 31; ++i) p.send_display_command("d" + std::to_string(i));
+    // Queue weather as optional; status will fail (queue full) and set status_retry_pending.
+    p.render_item_update(true);
+    check(p.status_retry_pending(), site == 0 ? "eviction(send_buffered_command_) sets status-only retry pending" : "eviction(admit_display_batch_) sets status-only retry pending");
+    // Evict the queued optional weather frame with a required frame.
+    bool admitted = false;
+    if (site == 0) {
+      admitted = p.send_display_command("req");
+    } else {
+      admitted = p.admit_batch({"req"});
+    }
+    check(admitted, site == 0 ? "required frame evicts optional weather (send_buffered_command_)" : "required batch evicts optional weather (admit_display_batch_)");
+    check(!p.status_retry_pending(), site == 0 ? "eviction(send_buffered_command_) clears status-only retry flag" : "eviction(admit_display_batch_) clears status-only retry flag");
+    for (int i = 0; i < 80; ++i) { host_millis += 100; p.loop(); }
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("d" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode("req"); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode(weather); wire.insert(wire.end(), f.begin(), f.end()); }
+    { auto f = Panel::encode(status); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(p.tx == wire, site == 0 ? "evicted weather is redrawn with status (send_buffered_command_)" : "evicted weather is redrawn with status (admit_display_batch_)");
     host_millis = saved_millis;
   }
 
