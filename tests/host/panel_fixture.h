@@ -223,7 +223,7 @@ void NSPanelLovelace::on_entity_state_update_(const std::string &, StringRef) {}
 #ifdef HOST_REAL_PAGES
 #include "host_pages.inc"
 #else
-bool NSPanelLovelace::render_page_batch_(Page *page, bool) { if (!page) return false; page_mgr_.find_page(page->get_uuid(), true); display.emplace_back("current page"); return true; }
+bool NSPanelLovelace::render_page_batch_(Page *page, bool) { if (!page) return false; page_mgr_.find_page(page->get_uuid(), true); popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); return true; }
 void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
 void NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); }
 void NSPanelLovelace::render_page_(render_page_option) {}
@@ -293,6 +293,8 @@ struct Panel : NSPanelLovelace {
 #ifndef HOST_REAL_QUEUE
   void submit_fixture_picker(const std::string &uuid, Entity *entity) {
     submitted_picker_entity_ = entity;
+    submitted_picker_page_ = page_mgr_.current_page();
+    submitted_picker_timeout_generation_ = timeout_generation_;
     submitted_picker_uuid_ = uuid;
     submitted_picker_options_ = entity->is_type(entity_type::light) ? entity->get_effects() : entity->get_selection_options();
     submitted_picker_invalid_ = false;

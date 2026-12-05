@@ -388,6 +388,7 @@ static void test_light_effect_popup() {
   calls.clear();
   display.clear();
   panel.on_entity_attribute_update_("light.test", "effect_list", "['Pulse','Rainbow']");
+  panel.loop();
   check(display == std::vector<std::string>{"current page"} && panel.popup_page_current_uuid_.empty() &&
         panel.debounce_state() == before_close && calls.empty(),
         "effects picker closes without changing the pending brightness repeat");

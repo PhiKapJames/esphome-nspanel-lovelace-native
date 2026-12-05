@@ -205,6 +205,25 @@ int main() {
     }
     check(p.tx == wire, "changed submitted selection restores the current page");
   }
+  {
+    QueuePanel p;
+    auto e = p.create_entity("light.changed_restore");
+    auto page = p.create_page<EntitiesCard>("p", "Page", 0);
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", e));
+    p.on_entity_attribute_update_("light.changed_restore", "effect_list", "['Old']");
+    p.event("event,pageOpenDetail,popupInSel,uuid.lamp");
+    p.drain_one(); p.drain_one(); p.tx.clear();
+    for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
+    p.on_entity_attribute_update_("light.changed_restore", "effect_list", "['New']");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::string paint; page->render(paint);
+    for (const auto &s : {std::string("pageType~cardEntities"), std::string("timeout~0"), paint}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire && p.queued() == 0, "changed light effects restore after full queue without resend");
+  }
   for (const auto &kind : {std::string("input_select"), std::string("media_player")}) {
     QueuePanel p;
     const auto id = kind + ".changed_restore";
@@ -1666,6 +1685,7 @@ int main() {
   picker.event("event,buttonPress2,uuid.light,mode-light,0");
   check(calls.empty(), "ordinary refresh does not rearm stale picker");
   for (int i = 0; i < 32; ++i) { host_millis += 100; picker.loop(); }
+  while (picker.queued()) picker.drain_one();
   picker.event("event,pageOpenDetail,popupInSel,uuid.light");
   picker.drain_one(); picker.drain_one();
   calls.clear();
