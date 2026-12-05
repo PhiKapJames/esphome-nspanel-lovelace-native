@@ -6,6 +6,10 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <string>
 
 using namespace esphome::nspanel_lovelace;
@@ -59,7 +63,7 @@ template <int N> struct FakeHooks {
   static void mutex_unlock() { g.held = false; }
   static uint64_t now() { return g.clock; }
   static void notify() {}
-  static void notify_wait(uint64_t) {}
+  static void notify_wait(std::optional<uint64_t>) {}
   static bool create_task(void (*)(void *), void *) { ++g.task_creates; return g.task_ok; }
   static bool fetch(const UploadRequest &, uint8_t *buf, size_t cap, uint32_t &total, uint32_t &length,
                     std::string &etag) {
@@ -72,7 +76,66 @@ template <int N> struct FakeHooks {
   }
 };
 
+template <int N> struct TaskHooks : FakeHooks<20 + N> {
+  using Base = FakeHooks<20 + N>;
+  inline static void (*entry)(void *) = nullptr;
+  inline static void *arg = nullptr;
+  inline static bool pending = false;
+  inline static int waits = 0;
+  inline static int clocks = 0;
+  inline static UploadWorker<TaskHooks<N>> *worker = nullptr;
+
+  static bool create_task(void (*fn)(void *), void *value) { entry = fn; arg = value; return true; }
+  static void notify() { pending = true; }
+  static uint64_t now() {
+    ++clocks;
+    if (N == 1 && clocks == 4) Base::g.clock = 10;
+    return Base::g.clock;
+  }
+  static void notify_wait(uint64_t ticks) {
+    notify_wait(ticks == 0 ? std::optional<uint64_t>{} : std::optional<uint64_t>{ticks});
+  }
+  static void notify_wait(std::optional<uint64_t> ticks) {
+    ++waits;
+    if (waits == 1) {
+      assert(!ticks && pending);  // notification survives submission before task starts
+      pending = false;
+      return;
+    }
+    if (N != 1 && waits == 2) {
+      assert(ticks && *ticks == (N == 2 ? 10 : UINT64_MAX));
+      Base::g.clock = *ticks;
+      return;  // timed wait expires; the worker must reap before waiting again
+    }
+    UploadResult result;
+    assert(!ticks && worker->try_take(result) == TakeStatus::NONE);
+    std::_Exit(0);
+  }
+};
+
+template <int N> void test_task_wait(uint64_t timeout) {
+  using H = TaskHooks<N>;
+  static UploadWorker<H> worker;
+  H::worker = &worker;
+  H::g.fetch_len = 4096;
+  assert(start_worker(worker));
+  assert(worker.try_submit(make_req(timeout)) == SubmitStatus::ACCEPTED);
+  const pid_t child = fork();
+  assert(child >= 0);
+  if (child == 0) {
+    alarm(5);
+    H::entry(H::arg);
+    std::_Exit(1);
+  }
+  int status = 0;
+  assert(waitpid(child, &status, 0) == child);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 int main() {
+  test_task_wait<1>(10);
+  test_task_wait<2>(10);
+  test_task_wait<3>(UINT64_MAX);
   // Failed startup leaves the policy available for a later successful start.
   {
     auto &state = FakeHooks<9>::g;

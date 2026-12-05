@@ -8,12 +8,12 @@
 //
 // The mutex, clock, notification and fetch are supplied by the Hooks policy so
 // the state machine is testable on the host with a fake clock, a fake task
-// boundary and an injected fetch. The FreeRTOS resident-task wrapper lives in
-// upload_worker_idf.cpp and is the only production consumer of these hooks.
+// boundary and an injected fetch. No production hook binding is provided.
 #if defined(USE_NSPANEL_TFT_UPLOAD) && defined(NSPANEL_TFT_UPLOAD_HARDENED)
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,8 +55,8 @@ enum class TakeStatus { NONE, READY, EXPIRED, BUSY };
 //   bool mutex_init(); void mutex_deinit();
 //   bool mutex_try_lock(); void mutex_lock(); void mutex_unlock();
 //   uint64_t now();                       // non-wrapping monotonic ticks
-//   void notify();                        // wake the resident worker
-//   void notify_wait(uint64_t ticks);     // block up to ticks (0 = forever)
+//   void notify();                        // retained until a wait consumes it
+//   void notify_wait(std::optional<uint64_t> ticks); // nullopt = forever, positive = timed
 //   bool create_task(void (*)(void *), void *);
 //   bool fetch(const UploadRequest &, uint8_t *buf, size_t cap,
 //              uint32_t &total, uint32_t &length, std::string &etag);
@@ -162,7 +162,8 @@ template <typename Hooks> class UploadWorker {
 
   // Caller side: take a published result. Zero lock wait. The bytes transfer
   // exactly once; a later take sees NONE. An unread result past its deadline is
-  // reaped and reported as EXPIRED with no bytes.
+  // reaped and reported as EXPIRED with no bytes; if the worker reaped it first,
+  // take reports NONE instead.
   TakeStatus try_take(UploadResult &out) {
     if (!available_) return TakeStatus::BUSY;
     if (!Hooks::mutex_try_lock()) return TakeStatus::BUSY;
@@ -192,9 +193,9 @@ template <typename Hooks> class UploadWorker {
 
   // Resident-task wake bound: block forever when idle, wake immediately to
   // process a pending request, or wake at an unread result's deadline to reap it.
-  uint64_t next_wait() {
+  std::optional<uint64_t> next_wait() {
     Hooks::mutex_lock();
-    uint64_t wait = UINT64_MAX;
+    std::optional<uint64_t> wait;
     if (slot_ == Slot::REQUESTED) {
       wait = 0;
     } else if (slot_ == Slot::RESULT) {
@@ -241,7 +242,7 @@ template <typename Hooks> class UploadWorker {
   // availability, then process requests and reap expired results.
   static void task_entry(void *arg) {
     UploadWorker<Hooks> *self = static_cast<UploadWorker<Hooks> *>(arg);
-    Hooks::notify_wait(0);
+    Hooks::notify_wait(std::nullopt);
     for (;;) {
       self->reap_expired_result();
       UploadRequest req;
@@ -249,7 +250,8 @@ template <typename Hooks> class UploadWorker {
         self->run_fetch();
         self->publish();
       }
-      Hooks::notify_wait(self->next_wait());
+      const auto wait = self->next_wait();
+      if (!wait || *wait != 0) Hooks::notify_wait(wait);
     }
   }
 };
