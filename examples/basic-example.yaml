@@ -78,10 +78,18 @@ script:
           count: 3
           then:
             # a successful upload reboots the device, so this only continues on failure
-            - lambda: |-
-                if (!id(nspanel).upload_tft(url))
-                  ESP_LOGW("tft_upload", "TFT upload attempt failed");
-            - delay: 3s
+            - if:
+                condition:
+                  lambda: 'return !id(nspanel).tft_startup_unconfirmed();'
+                then:
+                  - lambda: |-
+                      if (!id(nspanel).upload_tft(url))
+                        ESP_LOGW("tft_upload", "TFT upload attempt failed");
+                  - delay: 3s
+                else:
+                  - lambda: |-
+                      ESP_LOGE("tft_upload", "Startup unconfirmed; leaving display to finish writing (no retry)");
+                  - script.stop: tft_upload_with_retry
 
 ota:
   platform: esphome

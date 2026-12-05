@@ -16,7 +16,7 @@ Once this component is running on the ESP32, Home Assistant exposes an `upload_t
 
 ## Interrupted uploads and recovery
 
-The [basic example](../examples/basic-example.yaml) tries the upload up to **3 times** in total, power-cycling the display before each attempt.
+The [basic example](../examples/basic-example.yaml) tries the upload up to **3 times** in total, power-cycling the display once before the first attempt.
 
 An interrupted upload can leave the display blank until it is flashed again. If the upload ended without a confirmed startup, do not power-cycle automatically; toggle the `Screen Power` switch off and on, then upload again to recover it.
 

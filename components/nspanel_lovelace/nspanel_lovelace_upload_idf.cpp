@@ -12,9 +12,6 @@
 
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-#include <esp_crt_bundle.h>
-#endif
 #include <cinttypes>
 
 #include "esphome/core/application.h"
@@ -221,6 +218,7 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
 }
 
 bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/) {
+  this->tft_startup_unconfirmed_ = false;
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   if (this->weather_stall_restart_committed_) {
     ESP_LOGW(TAG, "TFT upload refused: forecast stall restart committed");
@@ -487,12 +485,16 @@ bool NSPanelLovelace::upload_end_(bool successful) {
       uint8_t c;
       while (this->available() && this->read_byte(&c)) {
         recv_string += static_cast<char>(c);
+        if (recv_string.find("startup") != std::string::npos) break;
         if (recv_string.size() > kStartupWindow) {
           // Keep a rolling tail; preserve overlap so "startup" cannot straddle the trim point.
           const size_t keep = kStartupWindow - (kStartupNeedleLen - 1);
           recv_string.erase(0, recv_string.size() - keep);
         }
+        if (millis() - wait_start >= kDisplayStartupWaitMs) break;
       }
+      if (recv_string.find("startup") != std::string::npos) break;
+      if (millis() - wait_start >= kDisplayStartupWaitMs) break;
       vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
       App.feed_wdt();
     }
@@ -502,6 +504,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     if (saw_startup) {
       App.safe_reboot();
     } else {
+      this->tft_startup_unconfirmed_ = true;
       ESP_LOGE(TAG, "No display startup after upload; leaving ESP running so the display can finish writing");
       return false;
     }

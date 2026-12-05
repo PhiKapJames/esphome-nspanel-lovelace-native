@@ -301,6 +301,8 @@ public:
    * If the upload fails for any reason, a power cycle of the display and re-upload will be needed
    */
   bool upload_tft(const std::string &url);
+  /// True when the last upload ended without a confirmed display startup message.
+  bool tft_startup_unconfirmed() const { return this->tft_startup_unconfirmed_; }
 #endif
 
 protected:
@@ -500,6 +502,7 @@ protected:
   uint32_t force_update_checked_revision_ = 0xFFFFFFFFu;
   uint32_t screensaver_notification_generation_ = 0;
   bool screensaver_dismissal_due_ = false;
+  bool screensaver_status_retry_pending_ = false;
   bool lifecycle_screensaver_due_ = false;
   uint32_t lifecycle_screensaver_generation_ = 0;
   uint32_t lifecycle_screensaver_checked_revision_ = 0;
@@ -522,6 +525,7 @@ protected:
   uint32_t default_baud_rate_ = 0;
   uint32_t update_baud_rate_ = 921600;
   bool is_updating_ = false;
+  bool tft_startup_unconfirmed_ = false;
   bool reparse_mode_ = false;
   uint32_t content_length_ = 0;
   size_t tft_size_ = 0;

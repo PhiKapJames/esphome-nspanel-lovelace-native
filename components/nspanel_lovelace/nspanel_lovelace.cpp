@@ -851,15 +851,20 @@ bool NSPanelLovelace::render_item_update_(Page *page, bool optional) {
     ESP_LOGW(TAG, "Render item update: page null");
     return true;
   }
-  page->render(this->command_buffer_);
-  if (!this->send_buffered_command_(optional)) return false;
+  const bool screensaver = this->screensaver_ != nullptr && page->is_type(page_type::screensaver);
+  if (!(screensaver && this->screensaver_status_retry_pending_)) {
+    page->render(this->command_buffer_);
+    if (!this->send_buffered_command_(optional)) return false;
+  }
 
-  if (this->screensaver_ != nullptr && page->is_type(page_type::screensaver)) {
-    if (this->screensaver_->should_render_status_update()) {
-      this->screensaver_->render_status_update(this->command_buffer_);
-      return this->send_buffered_command_(optional);
+  if (screensaver && this->screensaver_->should_render_status_update()) {
+    this->screensaver_->render_status_update(this->command_buffer_);
+    if (!this->send_buffered_command_(optional)) {
+      this->screensaver_status_retry_pending_ = true;
+      return false;
     }
   }
+  this->screensaver_status_retry_pending_ = false;
   return true;
 }
 
@@ -2918,16 +2923,19 @@ void NSPanelLovelace::on_entity_attribute_update_(
 
     if (this->screensaver_ != nullptr && 
         page->is_type(page_type::screensaver)) {
-      force_current_page_update_ = 
-        this->screensaver_->should_render_status_update(entity_id);
-      if (force_current_page_update_) this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      if (this->screensaver_->should_render_status_update(entity_id)) {
+        force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      }
       return;
     }
 
     if (!this->popup_page_current_uuid_.empty()) {
       auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
-      this->force_current_page_update_ = item != nullptr && item->get_entity_id() == entity_id;
-      if (this->force_current_page_update_) this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      if (item != nullptr && item->get_entity_id() == entity_id) {
+        this->force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      }
       return;
     }
 
