@@ -441,7 +441,27 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     this->parent_->set_baud_rate(this->default_baud_rate_);
     this->parent_->load_settings();
   }
-  this->soft_reset_display();
+  if (successful) {
+    // The display writes the received image to its own flash after the final
+    // block and restarts by itself. Power-cycling it here (soft_reset_display)
+    // cuts that write short and corrupts the HMI ("System Data ERROR!").
+    std::string recv_string;
+    const uint32_t wait_start = millis();
+    while (millis() - wait_start < 180000 && recv_string.find("startup") == std::string::npos) {
+      uint8_t c;
+      while (this->available() && this->read_byte(&c)) {
+        recv_string += static_cast<char>(c);
+        if (recv_string.size() > 4096) break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
+      App.feed_wdt();
+    }
+    ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms",
+             recv_string.find("startup") != std::string::npos ? "restarted" : "gave no startup message",
+             millis() - wait_start);
+  } else {
+    this->soft_reset_display();
+  }
   // todo: Why do we need to reset the ESP after a TFT update?
   //       The TFT should send us the startup command when reset
   // if (successful) {
