@@ -345,8 +345,8 @@ protected:
   bool render_page_batch_(Page *page, bool preserve_timeout = false);
   void dismiss_screensaver_notification_();
   void retry_lifecycle_screensaver_();
-  void render_item_update_();
-  void render_item_update_(Page *page, bool optional = true);
+  bool render_item_update_();
+  bool render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,
     const std::string &heading, const std::string &message, uint16_t timeout = 0U,
     const std::string &btn1_text = "", const std::string &btn2_text = "");
@@ -497,6 +497,7 @@ protected:
   bool submitted_picker_invalid_ = false;
   bool submitted_popup_known_ = false;
   bool force_current_page_update_ = false;
+  uint32_t force_update_checked_revision_ = 0xFFFFFFFFu;
   uint32_t screensaver_notification_generation_ = 0;
   bool screensaver_dismissal_due_ = false;
   bool lifecycle_screensaver_due_ = false;

@@ -224,8 +224,8 @@ void NSPanelLovelace::on_entity_state_update_(const std::string &, StringRef) {}
 #include "host_pages.inc"
 #else
 bool NSPanelLovelace::render_page_batch_(Page *page, bool) { if (!page) return false; page_mgr_.find_page(page->get_uuid(), true); popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); return true; }
-void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
-void NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); }
+bool NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); return true; }
+bool NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); return true; }
 void NSPanelLovelace::render_page_(render_page_option) {}
 void NSPanelLovelace::render_current_page_() { popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); }
 #endif

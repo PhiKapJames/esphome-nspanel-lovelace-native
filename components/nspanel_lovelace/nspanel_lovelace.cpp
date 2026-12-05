@@ -447,14 +447,21 @@ void NSPanelLovelace::loop() {
     }
   }
 
-  if (this->force_current_page_update_) {
-    this->force_current_page_update_ = false;
+  if (this->force_current_page_update_ && this->force_update_checked_revision_ != this->display_queue_revision_) {
+    this->force_update_checked_revision_ = this->display_queue_revision_;
     ESP_LOGD(TAG, "Render HA update");
+    bool admitted = false;
     if (this->popup_page_current_uuid_.empty()) {
-      this->render_item_update_();
+      admitted = this->render_item_update_();
     } else {
-      this->render_popup_page_update_(this->get_current_page_item_(this->popup_page_current_uuid_),
+      admitted = this->render_popup_page_update_(this->get_current_page_item_(this->popup_page_current_uuid_),
                                       false, this->popup_is_input_select_);
+    }
+    if (admitted) {
+      this->force_current_page_update_ = false;
+    } else {
+      // light_refresh has its own retry; don't double-retry
+      this->force_current_page_update_ = !this->light_refresh_pending_;
     }
   }
 
@@ -835,24 +842,25 @@ bool NSPanelLovelace::render_page_batch_(Page *page, bool preserve_timeout) {
   return true;
 }
 
-void NSPanelLovelace::render_item_update_() {
-  render_item_update_(this->page_mgr_.current_page());
+bool NSPanelLovelace::render_item_update_() {
+  return render_item_update_(this->page_mgr_.current_page());
 }
 
-void NSPanelLovelace::render_item_update_(Page *page, bool optional) {
+bool NSPanelLovelace::render_item_update_(Page *page, bool optional) {
   if (!page) {
     ESP_LOGW(TAG, "Render item update: page null");
-    return;
+    return true;
   }
   page->render(this->command_buffer_);
-  this->send_buffered_command_(optional);
+  if (!this->send_buffered_command_(optional)) return false;
 
   if (this->screensaver_ != nullptr && page->is_type(page_type::screensaver)) {
     if (this->screensaver_->should_render_status_update()) {
       this->screensaver_->render_status_update(this->command_buffer_);
-      this->send_buffered_command_(optional);
+      return this->send_buffered_command_(optional);
     }
   }
+  return true;
 }
 
 // entityUpdateDetail~{internalName}~{tHeading}~{tHeadingColor}~{b1}~{tB1Color}~{b2}~[tB2Color}~{tText}~{tTextColor}~{sleepTimeout}~{font}~{alt_icon}~{altIconColor}
@@ -1666,7 +1674,12 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
       this->command_buffer_.clear();
       return false;
     }
+    const bool evicted_plain_optional = it->optional && !it->light_refresh;
     this->command_queue_.erase(it);
+    if (evicted_plain_optional) {
+      this->force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+    }
   }
   this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned, unlock_clear});
   this->command_queue_.back().light_refresh = light_refresh;
@@ -1700,10 +1713,15 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
   }
   for (auto &frame : this->command_queue_) frame.picker_refresh = false;
   this->light_refresh_pending_ = false;
+  bool evicted_plain_optional = false;
   for (auto it = this->command_queue_.begin(); it != this->command_queue_.end();) {
     if (it->light_refresh || (retire_unlock_clear && it->unlock_clear)) it = this->command_queue_.erase(it);
-    else if (victims && it->optional) { it = this->command_queue_.erase(it); --victims; }
+    else if (victims && it->optional) { evicted_plain_optional = true; it = this->command_queue_.erase(it); --victims; }
     else ++it;
+  }
+  if (evicted_plain_optional) {
+    this->force_current_page_update_ = true;
+    this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
   }
   for (const auto &command : commands) this->command_queue_.push_back({command, false});
   if (!commands.empty()) ++this->display_queue_revision_;
@@ -2777,6 +2795,15 @@ void NSPanelLovelace::on_entity_attribute_update_(
         std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
       this->fresh_picker_lists_.push_back(entity);
     if (previous_effects != entity->get_effects()) {
+      const bool canceled_target = this->popup_is_input_select_ &&
+          std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this, entity](const DisplayCommand &frame) {
+            return frame.popup_transition && frame.picker_entity == entity && frame.picker_uuid == this->popup_page_current_uuid_;
+          });
+      if (canceled_target) {
+        // keep popup_page_current_uuid_ - visible popupLight is still current
+        this->popup_is_input_select_ = false;
+        this->effect_picker_invalid_ = true;
+      }
       const auto queued = this->command_queue_.size();
       this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
           [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
@@ -2875,6 +2902,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
       if (item != nullptr && item->get_entity_id() == entity_id) {
         this->force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       }
     }
     return;
@@ -2884,7 +2912,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
   // then this will queue lots of commands unnecessarily.
   // This re-schedules updates every time one happens within a 200ms period.
   this->set_timeout(entity->get_entity_id().c_str(), 200, [this, entity_id] () {
-    if (this->force_current_page_update_) return;
+    if (this->force_current_page_update_ && this->force_update_checked_revision_ != this->display_queue_revision_) return;
     auto page = this->page_mgr_.current_page();
     if (!page) return;
 
@@ -2892,12 +2920,14 @@ void NSPanelLovelace::on_entity_attribute_update_(
         page->is_type(page_type::screensaver)) {
       force_current_page_update_ = 
         this->screensaver_->should_render_status_update(entity_id);
+      if (force_current_page_update_) this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
 
     if (!this->popup_page_current_uuid_.empty()) {
       auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
       this->force_current_page_update_ = item != nullptr && item->get_entity_id() == entity_id;
+      if (this->force_current_page_update_) this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
 
@@ -2909,6 +2939,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       
       if (stateful_item->get_entity_id() == entity_id) {
         force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
         return;
       }
     }
@@ -2919,16 +2950,19 @@ void NSPanelLovelace::on_entity_attribute_update_(
     if (entity_type == entity_type::climate &&
         page->is_type(page_type::cardThermo)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     else if (entity_type == entity_type::media_player &&
         page->is_type(page_type::cardMedia)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     else if (entity_type == entity_type::alarm_control_panel &&
         page->is_type(page_type::cardAlarm)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     // PowerCard renders its home_entity_id and tiles inline (not as tile
@@ -2937,6 +2971,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
     else if (entity_type == entity_type::sensor &&
         page->is_type(page_type::cardPower)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     // ChartCard also renders its values inline, but only its own entities
@@ -2947,6 +2982,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       auto *updated = this->get_entity_(entity_id);
       if (updated != nullptr && chart->uses_entity(updated)) {
         force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
         return;
       }
     }

@@ -2001,5 +2001,109 @@ int main() {
     for (const auto &payload : expected) { auto f = Panel::encode(payload); wire.insert(wire.end(), f.begin(), f.end()); }
     check(popup.tx == wire, "popup transition drains exact retained framed FIFO");
   }
+
+  // Defect A: forced card redraw lost when queue full / evicted
+  for (bool eviction : {false, true}) {
+    const auto saved_millis = host_millis;
+    std::vector<uint8_t> expected_render;
+    {
+      QueuePanel ref;
+      auto light = ref.create_entity("light.card_a");
+      light->set_state("off");
+      auto page = ref.create_page<EntitiesCard>("p");
+      page->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+      ref.go("p");
+      while (ref.queued()) ref.drain_one();
+      light->set_state("on");
+      ref.tx.clear();
+      ref.refresh();
+      ref.loop();
+      while (ref.queued()) ref.drain_one();
+      expected_render = ref.tx;
+    }
+    QueuePanel p;
+    auto light = p.create_entity("light.card_a");
+    light->set_state("off");
+    auto page = p.create_page<EntitiesCard>("p");
+    page->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.go("p");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    for (int i = 0; i < 31; ++i) p.send_display_command("fill" + std::to_string(i));
+    if (!eviction) p.send_display_command("fill31");
+    light->set_state("on");
+    p.refresh();
+    p.loop();
+    if (eviction) {
+      p.send_display_command("pad");
+      p.send_display_command("evictor");
+    }
+    bool has_render_early = p.tx.size() >= expected_render.size();
+    // drain queue
+    for (int i = 0; i < 120; ++i) { host_millis += 100; p.loop(); }
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 31; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (!eviction) { auto f = Panel::encode("fill31"); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (eviction) { auto f = Panel::encode("pad"); wire.insert(wire.end(), f.begin(), f.end()); auto g = Panel::encode("evictor"); wire.insert(wire.end(), g.begin(), g.end()); }
+    wire.insert(wire.end(), expected_render.begin(), expected_render.end());
+    check(!has_render_early || eviction == false, eviction ? "evicted card update not rendered before drain" : "saturated card update not rendered while full");
+    check(p.tx == wire, eviction ? "evicted forced card redraw renders once after drain" : "saturated forced card redraw renders once after drain");
+    host_millis = saved_millis;
+  }
+
+  // Defect B: canceled queued light-effect picker leaves popup target stale
+  {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto light = p.create_entity("light.effect_cancel");
+    light->set_state("on");
+    light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+    light->set_attribute(ha_attr_type::color_mode, "color_temp");
+    light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+    light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    light->set_attribute(ha_attr_type::effect_list, "['None','Party']");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    for (int i = 0; i < 30; ++i) p.send_display_command("fill" + std::to_string(i));
+    p.event("event,pageOpenDetail,popupInSel,uuid.lamp");
+    // change effect list before picker is sent - cancels queued picker
+    p.on_entity_attribute_update_("light.effect_cancel", "effect_list", "['None']");
+    // clear Kelvin - should refresh visible popupLight, not unsent popupInSel
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "invalid");
+    p.on_entity_attribute_update_("light.effect_cancel", "color_temp_kelvin", "invalid");
+    p.run_timeout("light.effect_cancel");
+    for (int i = 0; i < 120; ++i) { host_millis += 100; p.loop(); }
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < 30; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    std::vector<uint8_t> refresh;
+    {
+      QueuePanel ref;
+      auto l = ref.create_entity("light.effect_cancel");
+      l->set_state("on");
+      l->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+      l->set_attribute(ha_attr_type::color_mode, "color_temp");
+      l->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+      l->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+      l->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+      l->set_attribute(ha_attr_type::effect_list, "['None','Party']");
+      ref.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", l));
+      ref.event("event,pageOpenDetail,popupLight,uuid.lamp");
+      while (ref.queued()) ref.drain_one();
+      l->set_attribute(ha_attr_type::color_temp_kelvin, "invalid");
+      ref.tx.clear();
+      ref.refresh();
+      ref.loop();
+      while (ref.queued()) ref.drain_one();
+      refresh = ref.tx;
+    }
+    wire.insert(wire.end(), refresh.begin(), refresh.end());
+    check(p.tx == wire, "canceled light effect picker keeps Kelvin clear refresh on popupLight");
+    host_millis = saved_millis;
+  }
   return failures ? 1 : 0;
 }
