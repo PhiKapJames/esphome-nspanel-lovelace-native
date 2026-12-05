@@ -534,7 +534,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGI(TAG, "Nextion TFT upload finished, waiting for the display before rebooting");
     std::string recv_string;
     const uint32_t wait_start = millis();
-    while (millis() - wait_start < 30000 && recv_string.find("startup") == std::string::npos) {
+    while (millis() - wait_start < 180000 && recv_string.find("startup") == std::string::npos) {
       uint8_t c;
       while (this->available() && this->read_byte(&c)) {
         recv_string += static_cast<char>(c);
@@ -543,8 +543,15 @@ bool NSPanelLovelace::upload_end_(bool successful) {
       vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
       App.feed_wdt();
     }
-    ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", recv_string.find("startup") != std::string::npos ? "restarted" : "gave no startup message", millis() - wait_start);
-    App.safe_reboot();
+    const bool saw_startup = recv_string.find("startup") != std::string::npos;
+    ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", saw_startup ? "restarted" : "gave no startup message", millis() - wait_start);
+    // Only reboot after confirmed startup; rebooting/resetting while the TFT is still flashing can corrupt its HMI.
+    if (saw_startup) {
+      App.safe_reboot();
+    } else {
+      ESP_LOGE(TAG, "No display startup after upload; leaving ESP running so the display can finish writing");
+      return successful;
+    }
   } else {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
     this->soft_reset_display();
