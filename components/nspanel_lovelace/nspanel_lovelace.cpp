@@ -328,6 +328,12 @@ void NSPanelLovelace::setup() {
 bool NSPanelLovelace::observe_picker_connection_() {
   // Aggregate subscription status cannot detect an unobserved loss or identify the subscribed client.
   if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
+  ++this->button_press_connection_generation_;
+  if (this->button_press_timeout_set_ && this->button_press_ha_) {
+    this->cancel_timeout("btnpr");
+    this->button_press_timeout_set_ = false;
+    this->button_press_type_.clear();
+  }
   if (this->submitted_picker_entity_ != nullptr && this->submitted_picker_page_ != nullptr) {
     if (this->submitted_picker_page_ == this->page_mgr_.current_page()) {
       this->picker_restore_pending_ = this->submitted_picker_page_;
@@ -2029,7 +2035,8 @@ void NSPanelLovelace::process_button_press_(
     return;
   }
 
-  const auto dispatch_now = [&]() {
+  const auto dispatch_now = [&](bool ha_bound = true) {
+    if (ha_bound && !this->observe_picker_connection_()) return false;
     if (called_from_timeout) return true;
     if (internal_id == this->button_press_uuid_ && button_type == this->button_press_type_) {
       this->button_press_value_ = value;
@@ -2039,7 +2046,10 @@ void NSPanelLovelace::process_button_press_(
             (button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
              button_type == button_type::modeMediaPlayer);
         const auto generation = this->legacy_indexed_generation_;
-        this->set_timeout("btnpr", 200, [this, legacy_indexed, generation]() {
+        const auto connection_generation = this->button_press_connection_generation_;
+        this->set_timeout("btnpr", 200, [this, legacy_indexed, generation, ha_bound, connection_generation]() {
+          if (ha_bound && (connection_generation != this->button_press_connection_generation_ ||
+                           !this->observe_picker_connection_())) return;
           if (legacy_indexed && generation != this->legacy_indexed_generation_) return;
           this->button_press_timeout_set_ = false;
           this->process_button_press_(this->button_press_uuid_, this->button_press_type_,
@@ -2055,6 +2065,7 @@ void NSPanelLovelace::process_button_press_(
     }
     this->button_press_uuid_ = internal_id;
     this->button_press_type_ = button_type;
+    this->button_press_ha_ = ha_bound;
     return true;
   };
 
@@ -2216,16 +2227,16 @@ void NSPanelLovelace::process_button_press_(
       if (entity_id.size() <= prefix_size || entity_id[prefix_size - 1] != '.') return;
       auto uuid = entity_id.substr(prefix_size);
       if (this->page_mgr_.pages_empty() || this->page_mgr_.find_page(uuid) == nullptr) return;
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(uuid);
     } else if (entity_type == entity_type::nav_prev) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(render_page_option::prev);
     } else if (entity_type == entity_type::nav_next) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(render_page_option::next);
     } else if (entity_type == entity_type::nav_up) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_current_page_();
     } else if (
         entity_type == entity_type::scene ||
@@ -2524,7 +2535,7 @@ void NSPanelLovelace::process_button_press_(
     for (auto &&sensor : open_sensors) {
       message.append("- ").append(sensor).append("\r\n");
     }
-    if (!dispatch_now()) return;
+    if (!dispatch_now(false)) return;
     this->render_popup_notify_page_("", "", message);
   }
   // unlock card
@@ -2532,7 +2543,7 @@ void NSPanelLovelace::process_button_press_(
     auto page = this->page_mgr_.current_page();
     if (!page || !page->is_type(page_type::cardUnlock)) return;
     auto card = static_cast<UnlockCard*> (page);
-    if (!dispatch_now()) return;
+    if (!dispatch_now(false)) return;
     if (!card->check_pin(value)) {
       // The PIN never reaches the screen, so a wrong entry can only be
       // reported by re-rendering: that is also what clears the typed digits.

@@ -5,6 +5,60 @@
 using namespace esphome;
 using namespace esphome::nspanel_lovelace;
 
+static void test_outage_debounce() {
+  auto *server = api::global_api_server;
+  Panel panel;
+  calls.clear();
+  server->state_subscribed = true;
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,10"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,20"));
+  auto extracted = panel.timeouts.extract("btnpr");
+  server->state_subscribed = false;
+  panel.loop();
+  server->state_subscribed = true;
+  panel.loop();
+  if (!extracted.empty()) extracted.mapped()();
+  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}, {"brightness", "25"}},
+        "extracted HA repeat cannot replay after observed loss and reconnect");
+
+  server->state_subscribed = false;
+  panel.loop();
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,30"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,40"));
+  server->state_subscribed = true;
+  panel.run_timeout();
+  check(calls.size() == 1, "offline HA presses cannot arm a replay after reconnect");
+
+  auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+  auto secret = panel.create_page<GridCard>("secret", "Secret", 10);
+  panel.page_mgr_.find_page("vault", true);
+  server->state_subscribed = false;
+  panel.feed(Panel::encode("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999"));
+  panel.feed(Panel::encode("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,70"));
+  panel.run_timeout();
+  check(panel.page_mgr_.current_page() == secret && calls.size() == 1,
+        "offline HA press preserves pending local PIN retry");
+  panel.page_mgr_.find_page("vault", true);
+  panel.feed(Panel::encode("event,buttonPress2,navigate.uuid.secret,button"));
+  panel.page_mgr_.find_page("vault", true);
+  panel.feed(Panel::encode("event,buttonPress2,navigate.uuid.secret,button"));
+  panel.run_timeout();
+  check(panel.page_mgr_.current_page() == secret, "offline navigation repeat executes");
+
+  auto alarm = panel.create_entity("alarm_control_panel.test");
+  alarm->set_attribute(ha_attr_type::open_sensors, "door");
+  panel.feed(Panel::encode("event,buttonPress2,alarm_control_panel.test,opnSensorNotify"));
+  panel.feed(Panel::encode("event,buttonPress2,alarm_control_panel.test,opnSensorNotify"));
+  check(panel.timeouts.count("btnpr") == 1, "offline cached sensor popup repeat is queued");
+  panel.run_timeout();
+  check(!panel.timeouts.count("btnpr") && calls.size() == 1, "offline cached sensor popup repeat completes locally");
+  server->state_subscribed = true;
+}
+
 static void test_uart_recovery() {
   Panel panel;
   std::vector<std::string> received;
@@ -1374,6 +1428,7 @@ int main() {
   api::APIServer server;
   server.state_subscribed = true;
   api::global_api_server = &server;
+  test_outage_debounce();
   test_uart_recovery();
   test_service_tile();
   test_long_sleep_timeout();
