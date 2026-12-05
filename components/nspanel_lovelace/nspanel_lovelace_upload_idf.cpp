@@ -552,19 +552,6 @@ bool NSPanelLovelace::upload_end_(bool successful) {
   return successful;
 }
 
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-void NSPanelLovelace::hardened_upload_tick_() {
-  // Loop/scheduler-driven ownership seam. Worker is initialized at setup and
-  // uses the same esp_timer monotonic clock. Public upload action remains
-  // fail-closed until the UART/display mutation transport is wired and validated.
-  // Missing piece: wire a HardenedUploadBinding<IdfTransport> that stages block 0
-  // before any baud/UI/UART mutation, owns bounded UART read windows/reply
-  // boundaries, separates confirmed transfer from caller acceptance, and never
-  // reboots/resets while panel flash completion is uncertain.
-  (void) this->hardened_upload_worker_ready_;
-}
-#endif
-
 }  // namespace nspanel_lovelace
 }  // namespace esphome
 
