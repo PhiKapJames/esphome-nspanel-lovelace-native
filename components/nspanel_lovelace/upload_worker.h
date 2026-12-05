@@ -254,12 +254,20 @@ template <typename Hooks> class UploadWorker {
   }
 };
 
-// Bring the worker up: create the mutex before the task, roll the mutex back if
-// task creation fails, and publish availability only after both succeed.
+// Boot-only: calls must be serialized. One successful start owns each Hooks
+// resource set for firmware lifetime; the worker must remain alive and unmoved.
+// A failed start releases ownership so initialization can be retried.
 template <typename Hooks> bool start_worker(UploadWorker<Hooks> &worker) {
-  if (!Hooks::mutex_init()) return false;
+  static bool owned = false;
+  if (owned) return false;
+  owned = true;
+  if (!Hooks::mutex_init()) {
+    owned = false;
+    return false;
+  }
   if (!Hooks::create_task(&UploadWorker<Hooks>::task_entry, &worker)) {
     Hooks::mutex_deinit();
+    owned = false;
     return false;
   }
   worker.available_ = true;

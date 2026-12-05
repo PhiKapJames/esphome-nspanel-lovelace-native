@@ -17,7 +17,9 @@ struct Fake {
   bool mutex_ready{false};
   int mutex_inits{0};
   int mutex_deinits{0};
+  bool mutex_ok{true};
   bool task_ok{true};
+  int task_creates{0};
   bool fetch_ok{true};
   bool fetch_advance{false};
   uint64_t fetch_to{0};
@@ -26,7 +28,6 @@ struct Fake {
   std::string fetch_etag{"\"v1\""};
   uint8_t fill{0};
 };
-Fake g;
 
 UploadRequest make_req(uint64_t timeout) {
   UploadRequest r;
@@ -37,10 +38,12 @@ UploadRequest make_req(uint64_t timeout) {
 }
 }  // namespace
 
-struct FakeHooks {
+template <int N> struct FakeHooks {
+  inline static Fake g{};
   static bool mutex_init() {
-    g.mutex_ready = true;
     ++g.mutex_inits;
+    if (!g.mutex_ok) return false;
+    g.mutex_ready = true;
     return true;
   }
   static void mutex_deinit() {
@@ -57,7 +60,7 @@ struct FakeHooks {
   static uint64_t now() { return g.clock; }
   static void notify() {}
   static void notify_wait(uint64_t) {}
-  static bool create_task(void (*)(void *), void *) { return g.task_ok; }
+  static bool create_task(void (*)(void *), void *) { ++g.task_creates; return g.task_ok; }
   static bool fetch(const UploadRequest &, uint8_t *buf, size_t cap, uint32_t &total, uint32_t &length,
                     std::string &etag) {
     if (g.fetch_advance) g.clock = g.fetch_to;
@@ -70,14 +73,34 @@ struct FakeHooks {
 };
 
 int main() {
+  // Failed startup leaves the policy available for a later successful start.
+  {
+    auto &state = FakeHooks<9>::g;
+    static UploadWorker<FakeHooks<9>> worker;
+    state.mutex_ok = false;
+    assert(!start_worker(worker));
+    assert(!worker.available() && state.mutex_inits == 1 && state.mutex_deinits == 0 && state.task_creates == 0);
+    state.mutex_ok = true;
+    state.task_ok = false;
+    assert(!start_worker(worker));
+    assert(!worker.available() && state.mutex_inits == 2 && state.mutex_deinits == 1 && state.task_creates == 1);
+    state.task_ok = true;
+    assert(start_worker(worker));
+    assert(worker.available() && state.mutex_inits == 3 && state.mutex_deinits == 1 && state.task_creates == 2);
+  }
   // Red test: submit A at 100 for 10 ticks; the fetch advances the clock to 110;
   // B is rejected while A still owns resources with no result; after cleanup
   // (publish, which drops A's now-expired result) B is accepted.
-  g = Fake{};
+  auto &g = FakeHooks<0>::g;
   g.clock = 100;
-  UploadWorker<FakeHooks> w;
+  static UploadWorker<FakeHooks<0>> w;
   assert(start_worker(w));
   assert(w.available());
+  assert(!start_worker(w));
+  UploadWorker<FakeHooks<0>> conflict;
+  assert(!start_worker(conflict));
+  assert(!conflict.available());
+  assert(g.mutex_inits == 1 && g.mutex_deinits == 0 && g.task_creates == 1 && g.mutex_ready);
   assert(w.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
   UploadRequest req;
   assert(w.try_claim(req));
@@ -92,122 +115,144 @@ int main() {
   assert(w.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // B accepted after cleanup
 
   // Success: fetched bytes transfer exactly once and the second take sees NONE.
-  g = Fake{};
-  g.clock = 100;
-  g.fetch_len = 4096;
-  g.fill = 'y';
-  UploadWorker<FakeHooks> s;
-  assert(start_worker(s));
-  assert(s.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
-  assert(s.try_claim(req));
-  assert(s.run_fetch());
-  s.publish();
-  UploadResult res;
-  assert(s.try_take(res) == TakeStatus::READY);
-  assert(res.ok && res.length == 4096 && res.total == 5000 && res.etag == "\"v1\"");
-  assert(res.data.size() == 4096 && res.data.front() == static_cast<uint8_t>('y') &&
-         res.data.back() == static_cast<uint8_t>('y'));
-  UploadResult again;
-  assert(s.try_take(again) == TakeStatus::NONE);  // one-time transfer
+  {
+    auto &g = FakeHooks<1>::g;
+    g.clock = 100;
+    g.fetch_len = 4096;
+    g.fill = 'y';
+    static UploadWorker<FakeHooks<1>> s;
+    assert(start_worker(s));
+    assert(s.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
+    assert(s.try_claim(req));
+    assert(s.run_fetch());
+    s.publish();
+    UploadResult res;
+    assert(s.try_take(res) == TakeStatus::READY);
+    assert(res.ok && res.length == 4096 && res.total == 5000 && res.etag == "\"v1\"");
+    assert(res.data.size() == 4096 && res.data.front() == static_cast<uint8_t>('y') &&
+           res.data.back() == static_cast<uint8_t>('y'));
+    UploadResult again;
+    assert(s.try_take(again) == TakeStatus::NONE);  // one-time transfer
+
+  }
 
   // Expired unread result is replaced: a submit past the deadline reaps it.
-  g = Fake{};
-  g.clock = 100;
-  g.fetch_len = 4096;
-  g.fill = 'z';
-  UploadWorker<FakeHooks> e;
-  assert(start_worker(e));
-  assert(e.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
-  assert(e.try_claim(req));
-  assert(e.run_fetch());
-  e.publish();  // RESULT with deadline 110
-  g.clock = 105;
-  assert(e.try_submit(make_req(10)) == SubmitStatus::REJECTED);  // live unread result still holds the slot
-  g.clock = 110;
-  assert(e.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // reaps the expired unread result
+  {
+    auto &g = FakeHooks<2>::g;
+    g.clock = 100;
+    g.fetch_len = 4096;
+    g.fill = 'z';
+    static UploadWorker<FakeHooks<2>> e;
+    assert(start_worker(e));
+    assert(e.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
+    assert(e.try_claim(req));
+    assert(e.run_fetch());
+    e.publish();  // RESULT with deadline 110
+    g.clock = 105;
+    assert(e.try_submit(make_req(10)) == SubmitStatus::REJECTED);  // live unread result still holds the slot
+    g.clock = 110;
+    assert(e.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // reaps the expired unread result
+
+  }
 
   // An expired unread result is also reported as EXPIRED with no bytes on take.
-  g = Fake{};
-  g.clock = 200;
-  g.fetch_len = 4096;
-  g.fill = 'z';
-  UploadWorker<FakeHooks> x;
-  assert(start_worker(x));
-  assert(x.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
-  assert(x.try_claim(req));
-  assert(x.run_fetch());
-  x.publish();  // deadline 210
-  g.clock = 211;
-  UploadResult stale;
-  stale.data.assign(8, static_cast<uint8_t>('Q'));  // must not be filled by the worker
-  assert(x.try_take(stale) == TakeStatus::EXPIRED);
-  assert(stale.data.size() == 8);  // untouched: no bytes handed over
+  {
+    auto &g = FakeHooks<3>::g;
+    g.clock = 200;
+    g.fetch_len = 4096;
+    g.fill = 'z';
+    static UploadWorker<FakeHooks<3>> x;
+    assert(start_worker(x));
+    assert(x.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
+    assert(x.try_claim(req));
+    assert(x.run_fetch());
+    x.publish();  // deadline 210
+    g.clock = 211;
+    UploadResult stale;
+    stale.data.assign(8, static_cast<uint8_t>('Q'));  // must not be filled by the worker
+    assert(x.try_take(stale) == TakeStatus::EXPIRED);
+    assert(stale.data.size() == 8);  // untouched: no bytes handed over
+
+  }
 
   // A claim after the deadline skips the already-expired unclaimed request.
-  g = Fake{};
-  g.clock = 300;
-  UploadWorker<FakeHooks> k;
-  assert(start_worker(k));
-  assert(k.try_submit(make_req(5)) == SubmitStatus::ACCEPTED);  // deadline 305
-  g.clock = 305;
-  assert(!k.try_claim(req));  // expired unclaimed -> skipped
-  assert(k.try_submit(make_req(5)) == SubmitStatus::ACCEPTED);  // slot free again
+  {
+    auto &g = FakeHooks<4>::g;
+    g.clock = 300;
+    static UploadWorker<FakeHooks<4>> k;
+    assert(start_worker(k));
+    assert(k.try_submit(make_req(5)) == SubmitStatus::ACCEPTED);  // deadline 305
+    g.clock = 305;
+    assert(!k.try_claim(req));  // expired unclaimed -> skipped
+    assert(k.try_submit(make_req(5)) == SubmitStatus::ACCEPTED);  // slot free again
+
+  }
 
   // Mutex contention: try_submit/try_take use zero lock wait and report BUSY.
-  g = Fake{};
-  g.clock = 100;
-  UploadWorker<FakeHooks> m;
-  assert(start_worker(m));
-  g.held = true;  // another holder owns the mutex
-  assert(m.try_submit(make_req(10)) == SubmitStatus::BUSY);
-  UploadResult busy;
-  assert(m.try_take(busy) == TakeStatus::BUSY);
-  g.held = false;
-  assert(m.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // lock released
+  {
+    auto &g = FakeHooks<5>::g;
+    g.clock = 100;
+    static UploadWorker<FakeHooks<5>> m;
+    assert(start_worker(m));
+    g.held = true;  // another holder owns the mutex
+    assert(m.try_submit(make_req(10)) == SubmitStatus::BUSY);
+    UploadResult busy;
+    assert(m.try_take(busy) == TakeStatus::BUSY);
+    g.held = false;
+    assert(m.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // lock released
+
+  }
 
   // Task creation failure: the mutex is rolled back and availability withheld.
-  g = Fake{};
-  g.task_ok = false;
-  UploadWorker<FakeHooks> tf;
-  assert(!start_worker(tf));
-  assert(!tf.available());
-  assert(g.mutex_inits == 1 && g.mutex_deinits == 1);  // rollback
-  assert(tf.try_submit(make_req(10)) == SubmitStatus::REJECTED);
+  {
+    auto &g = FakeHooks<6>::g;
+    g.task_ok = false;
+    UploadWorker<FakeHooks<6>> tf;
+    assert(!start_worker(tf));
+    assert(!tf.available());
+    assert(g.mutex_inits == 1 && g.mutex_deinits == 1);  // rollback
+    assert(tf.try_submit(make_req(10)) == SubmitStatus::REJECTED);
+
+  }
 
   // Failure payload isolation: a failed fetch publishes an empty result carrying
   // none of the previous success's bytes.
-  g = Fake{};
-  g.clock = 100;
-  g.fetch_len = 4096;
-  g.fill = 'a';
-  UploadWorker<FakeHooks> f;
-  assert(start_worker(f));
-  assert(f.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
-  assert(f.try_claim(req));
-  assert(f.run_fetch());
-  f.publish();
-  UploadResult good;
-  assert(f.try_take(good) == TakeStatus::READY && good.ok && good.data.size() == 4096);
-  assert(f.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // next block into the same staging
-  assert(f.try_claim(req));
-  g.fetch_ok = false;
-  g.fill = 'b';
-  g.fetch_len = 16;  // failed fetch partially overwrites staging
-  assert(!f.run_fetch());
-  f.publish();
-  UploadResult bad;
-  assert(f.try_take(bad) == TakeStatus::READY);
-  assert(!bad.ok && bad.data.empty() && bad.length == 0);  // no partial or leftover bytes
+  {
+    auto &g = FakeHooks<7>::g;
+    g.clock = 100;
+    g.fetch_len = 4096;
+    g.fill = 'a';
+    static UploadWorker<FakeHooks<7>> f;
+    assert(start_worker(f));
+    assert(f.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);
+    assert(f.try_claim(req));
+    assert(f.run_fetch());
+    f.publish();
+    UploadResult good;
+    assert(f.try_take(good) == TakeStatus::READY && good.ok && good.data.size() == 4096);
+    assert(f.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // next block into the same staging
+    assert(f.try_claim(req));
+    g.fetch_ok = false;
+    g.fill = 'b';
+    g.fetch_len = 16;  // failed fetch partially overwrites staging
+    assert(!f.run_fetch());
+    f.publish();
+    UploadResult bad;
+    assert(f.try_take(bad) == TakeStatus::READY);
+    assert(!bad.ok && bad.data.empty() && bad.length == 0);  // no partial or leftover bytes
+
+  }
 
   // Reject untrusted fetch metadata before copying staged bytes.
   auto check_fetch = [&](UploadRequest request, uint32_t length, uint32_t total,
                          const std::string &etag, bool valid) {
-    g = Fake{};
+    auto &g = FakeHooks<10>::g;
+    static UploadWorker<FakeHooks<10>> worker;
+    static const bool started = start_worker(worker);
+    assert(started);
     g.fetch_len = length;
     g.fetch_total = total;
     g.fetch_etag = etag;
-    UploadWorker<FakeHooks> worker;
-    assert(start_worker(worker));
     assert(worker.try_submit(request) == SubmitStatus::ACCEPTED);
     assert(worker.try_claim(req));
     assert(worker.run_fetch() == valid);
@@ -237,23 +282,26 @@ int main() {
   check_fetch(follow, 904, 5000, "\"other\"", false);
 
   // Oversize / malformed requests are rejected before the slot is used.
-  g = Fake{};
-  g.clock = 100;
-  UploadWorker<FakeHooks> o;
-  assert(start_worker(o));
-  UploadRequest big_url = make_req(10);
-  big_url.url = std::string(kUploadUrlMax + 1, 'u');
-  assert(o.try_submit(big_url) == SubmitStatus::REJECTED);
-  UploadRequest big_pin = make_req(10);
-  big_pin.pin = std::string(kUploadPinMax + 1, 'p');
-  assert(o.try_submit(big_pin) == SubmitStatus::REJECTED);
-  UploadRequest big_range = make_req(10);
-  big_range.end = kUploadBlockMax;  // 4097 bytes
-  assert(o.try_submit(big_range) == SubmitStatus::REJECTED);
-  UploadRequest zero_timeout = make_req(0);
-  assert(o.try_submit(zero_timeout) == SubmitStatus::REJECTED);
-  assert(o.try_submit(make_req(UINT64_MAX)) == SubmitStatus::REJECTED);  // deadline would overflow
-  assert(o.try_submit(make_req(UINT64_MAX - g.clock)) == SubmitStatus::ACCEPTED);  // maximum deadline
+  {
+    auto &g = FakeHooks<8>::g;
+    g.clock = 100;
+    static UploadWorker<FakeHooks<8>> o;
+    assert(start_worker(o));
+    UploadRequest big_url = make_req(10);
+    big_url.url = std::string(kUploadUrlMax + 1, 'u');
+    assert(o.try_submit(big_url) == SubmitStatus::REJECTED);
+    UploadRequest big_pin = make_req(10);
+    big_pin.pin = std::string(kUploadPinMax + 1, 'p');
+    assert(o.try_submit(big_pin) == SubmitStatus::REJECTED);
+    UploadRequest big_range = make_req(10);
+    big_range.end = kUploadBlockMax;  // 4097 bytes
+    assert(o.try_submit(big_range) == SubmitStatus::REJECTED);
+    UploadRequest zero_timeout = make_req(0);
+    assert(o.try_submit(zero_timeout) == SubmitStatus::REJECTED);
+    assert(o.try_submit(make_req(UINT64_MAX)) == SubmitStatus::REJECTED);  // deadline would overflow
+    assert(o.try_submit(make_req(UINT64_MAX - g.clock)) == SubmitStatus::ACCEPTED);  // maximum deadline
+
+  }
 
   puts("ok    upload worker handoff");
 }
