@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "upload_response.h"
+
 namespace esphome {
 namespace nspanel_lovelace {
 
@@ -116,6 +118,20 @@ template <typename Hooks> class UploadWorker {
     fetch_length_ = 0;
     fetch_etag_.clear();
     fetch_ok_ = Hooks::fetch(request_, staging_, kUploadBlockMax, fetch_total_, fetch_length_, fetch_etag_);
+    const bool first = request_.start == 0 && request_.expected_total == 0 && request_.pin.empty();
+    if (fetch_ok_) {
+      const uint64_t end = first && request_.end >= fetch_total_ ? static_cast<uint64_t>(fetch_total_) - 1 : request_.end;
+      fetch_ok_ = fetch_total_ >= 4096 && fetch_total_ <= 134217728 && end >= request_.start &&
+                  end < fetch_total_ && fetch_length_ <= kUploadBlockMax &&
+                  fetch_length_ == end - request_.start + 1 && fetch_etag_.size() <= kUploadPinMax &&
+                  upload_strong_etag(fetch_etag_) &&
+                  (first || (fetch_total_ == request_.expected_total && fetch_etag_ == request_.pin));
+    }
+    if (!fetch_ok_) {
+      fetch_total_ = 0;
+      fetch_length_ = 0;
+      std::string{}.swap(fetch_etag_);
+    }
     return fetch_ok_;
   }
 

@@ -22,6 +22,8 @@ struct Fake {
   bool fetch_advance{false};
   uint64_t fetch_to{0};
   uint32_t fetch_len{0};
+  uint32_t fetch_total{5000};
+  std::string fetch_etag{"\"v1\""};
   uint8_t fill{0};
 };
 Fake g;
@@ -59,15 +61,11 @@ struct FakeHooks {
   static bool fetch(const UploadRequest &, uint8_t *buf, size_t cap, uint32_t &total, uint32_t &length,
                     std::string &etag) {
     if (g.fetch_advance) g.clock = g.fetch_to;
-    if (!g.fetch_ok) {
-      length = 0;
-      return false;
-    }
     length = g.fetch_len;
-    total = 5000;
-    etag = "\"v1\"";
+    total = g.fetch_total;
+    etag = g.fetch_etag;
     for (uint32_t i = 0; i < length && i < cap; ++i) buf[i] = g.fill;
-    return true;
+    return g.fetch_ok;
   }
 };
 
@@ -115,7 +113,7 @@ int main() {
   // Expired unread result is replaced: a submit past the deadline reaps it.
   g = Fake{};
   g.clock = 100;
-  g.fetch_len = 16;
+  g.fetch_len = 4096;
   g.fill = 'z';
   UploadWorker<FakeHooks> e;
   assert(start_worker(e));
@@ -131,7 +129,7 @@ int main() {
   // An expired unread result is also reported as EXPIRED with no bytes on take.
   g = Fake{};
   g.clock = 200;
-  g.fetch_len = 16;
+  g.fetch_len = 4096;
   g.fill = 'z';
   UploadWorker<FakeHooks> x;
   assert(start_worker(x));
@@ -193,11 +191,50 @@ int main() {
   assert(f.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // next block into the same staging
   assert(f.try_claim(req));
   g.fetch_ok = false;
+  g.fill = 'b';
+  g.fetch_len = 16;  // failed fetch partially overwrites staging
   assert(!f.run_fetch());
   f.publish();
   UploadResult bad;
   assert(f.try_take(bad) == TakeStatus::READY);
   assert(!bad.ok && bad.data.empty() && bad.length == 0);  // no partial or leftover bytes
+
+  // Reject untrusted fetch metadata before copying staged bytes.
+  auto check_fetch = [&](UploadRequest request, uint32_t length, uint32_t total,
+                         const std::string &etag, bool valid) {
+    g = Fake{};
+    g.fetch_len = length;
+    g.fetch_total = total;
+    g.fetch_etag = etag;
+    UploadWorker<FakeHooks> worker;
+    assert(start_worker(worker));
+    assert(worker.try_submit(request) == SubmitStatus::ACCEPTED);
+    assert(worker.try_claim(req));
+    assert(worker.run_fetch() == valid);
+    worker.publish();
+    UploadResult result;
+    assert(worker.try_take(result) == TakeStatus::READY);
+    assert(result.ok == valid);
+    if (valid) assert(result.data.size() == length && result.total == total && result.etag == etag);
+    else assert(result.data.empty() && result.length == 0 && result.total == 0 && result.etag.empty());
+  };
+  check_fetch(make_req(10), 4097, 5000, "\"v1\"", false);
+  check_fetch(make_req(10), 4095, 5000, "\"v1\"", false);
+  check_fetch(make_req(10), 4096, 4095, "\"v1\"", false);
+  check_fetch(make_req(10), 4096, 134217729, "\"v1\"", false);
+  check_fetch(make_req(10), 4096, 5000, std::string(257, 'e'), false);
+  check_fetch(make_req(10), 4096, 5000, "weak", false);
+  UploadRequest short_first = make_req(10);
+  short_first.end = 4095;
+  check_fetch(short_first, 4096, 4096, "\"v1\"", true);
+  // The validator's minimum total is 4096, so clipping requires a larger requested end;
+  // the worker's 4096-byte request limit makes this impossible for a first block.
+  UploadRequest follow = make_req(10);
+  follow.start = 4096; follow.end = 4999; follow.expected_total = 5000; follow.pin = "\"v1\"";
+  check_fetch(follow, 904, 5000, "\"v1\"", true);
+  check_fetch(follow, 903, 5000, "\"v1\"", false);
+  check_fetch(follow, 904, 5001, "\"v1\"", false);
+  check_fetch(follow, 904, 5000, "\"other\"", false);
 
   // Oversize / malformed requests are rejected before the slot is used.
   g = Fake{};
