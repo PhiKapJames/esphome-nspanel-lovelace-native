@@ -36,9 +36,12 @@ extracted.append('#ifdef HOST_REAL_SETUP\n' + setup.group(0) + '\n#endif')
 # Exercise actual TFT admission, but stop before hardware/network transfer.
 upload = (component / 'nspanel_lovelace_upload_idf.cpp').read_text()
 upload_start = upload.index('bool NSPanelLovelace::upload_tft(')
-upload_end = upload.index('  this->is_updating_ = true;', upload_start)
+# Cut at the first legacy mutation marker so hardened admission code remains intact.
+upload_end = upload.index(
+    '  this->is_updating_ = true;\n  // Start each attempt from the first-block probe so the retry script is deterministic',
+    upload_start)
 extracted.append('#ifdef USE_NSPANEL_TFT_UPLOAD\n' + upload[upload_start:upload_end]
-                 + '  return true;\n}\n#endif')
+                 + '  return true;\n#endif\n}\n#endif')
 # The native-weather timing bounds are file-scope constants in the component;
 # extract them verbatim so the host methods use the production values.
 constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', source, re.S)
