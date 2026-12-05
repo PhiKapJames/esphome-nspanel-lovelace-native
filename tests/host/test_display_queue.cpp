@@ -48,6 +48,7 @@ int main() {
     server.state_subscribed = true;
   }
   for (bool evict : {false, true}) {
+    const auto saved_millis = host_millis;
     QueuePanel p;
     auto light = p.create_entity("light.kelvin");
     light->set_state("on");
@@ -66,9 +67,7 @@ int main() {
     p.run_timeout("light.kelvin");
     if (evict) p.send_display_command("required");
     check(p.queued() == 32, "rejected or evicted refresh retains 32-frame cap");
-    p.drain_one();
-    p.on_entity_attribute_update_("light.kelvin", "color_temp_kelvin", "invalid");
-    p.run_timeout("light.kelvin");
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
     while (p.queued()) p.drain_one();
     std::vector<uint8_t> wire;
     for (int i = 0; i < (evict ? 31 : 32); ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
@@ -76,6 +75,59 @@ int main() {
     auto corrected = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable");
     wire.insert(wire.end(), corrected.begin(), corrected.end());
     check(p.tx == wire, evict ? "same Kelvin callback repairs evicted refresh exact wire" : "same Kelvin callback repairs rejected refresh exact wire");
+    host_millis = saved_millis;
+  }
+  {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto light = p.create_entity("light.latest");
+    light->set_state("on");
+    light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+    light->set_attribute(ha_attr_type::color_mode, "color_temp");
+    light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+    light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    p.tx.clear(); p.send_display_command("ahead");
+    p.on_entity_attribute_update_("light.latest", "color_temp_kelvin", "invalid");
+    p.run_timeout("light.latest");
+    host_millis += 100; p.loop();
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    while (p.queued()) p.drain_one();
+    auto wire = Panel::encode("ahead");
+    auto latest = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable");
+    wire.insert(wire.end(), latest.begin(), latest.end());
+    check(p.tx == wire, "queued light refresh submits latest value");
+    host_millis = saved_millis;
+  }
+  {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto light = p.create_entity("light.reopen");
+    light->set_state("on");
+    light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+    light->set_attribute(ha_attr_type::color_mode, "color_temp");
+    light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+    light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    p.send_display_command("ahead");
+    p.on_entity_attribute_update_("light.reopen", "color_temp_kelvin", "invalid");
+    p.run_timeout("light.reopen");
+    host_millis += 100; p.loop();
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    auto wire = Panel::encode("ahead");
+    auto opening = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), opening.begin(), opening.end());
+    auto timeout = Panel::encode("timeout~10"); wire.insert(wire.end(), timeout.begin(), timeout.end());
+    check(p.tx == wire, "same popup reopen supersedes older queued light refresh");
+    host_millis = saved_millis;
   }
   {
     QueuePanel p;
@@ -215,7 +267,9 @@ int main() {
     p.drain_one(); p.drain_one(); p.tx.clear();
     for (int i = 0; i < 32; ++i) p.send_display_command("fill" + std::to_string(i));
     p.on_entity_attribute_update_("light.changed_restore", "effect_list", "['New']");
-    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); }
+    bool bounded = true;
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); bounded &= p.queued() <= 32; }
+    check(bounded, "light effect restore stays within queue cap throughout retry");
     std::vector<uint8_t> wire;
     for (int i = 0; i < 32; ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
     std::string paint; page->render(paint);

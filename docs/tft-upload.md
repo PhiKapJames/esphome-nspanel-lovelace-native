@@ -19,15 +19,9 @@ The [basic example](../examples/basic-example.yaml) tries the upload up to **3 t
 
 An interrupted upload can leave the display blank until it is flashed again. Toggle the `Screen Power` switch off and on, then upload again to recover it.
 
-## Hardened upload (opt-in)
+## Hardened upload (experimental, opt-in)
 
-Set `tft_upload_hardened: true` on the component to enable hardened upload checks:
-
-- requires an `https://` TFT URL
-- uses the ESP-IDF certificate bundle (no silent insecure TLS fallback)
-- preflights HTTP range support before putting the display in upload mode
-- requires HTTP 206 responses for range requests
-- rejects out-of-range resume offsets reported by the display
+`tft_upload_hardened: true` is unfinished and experimental. Do not use it to flash a display: the hardened HTTP adapter is not wired into the upload path, and its safety checks are not established end to end.
 
 ## Build variants
 

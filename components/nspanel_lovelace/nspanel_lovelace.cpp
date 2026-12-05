@@ -458,6 +458,17 @@ void NSPanelLovelace::loop() {
     }
   }
 
+  if (this->light_refresh_pending_ && this->light_refresh_checked_revision_ != this->display_queue_revision_) {
+    this->light_refresh_checked_revision_ = this->display_queue_revision_;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item == nullptr || this->popup_is_input_select_ || !item->is_type(entity_type::light)) {
+      this->light_refresh_pending_ = false;
+    } else if (std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
+                            [](const DisplayCommand &frame) { return frame.light_refresh; })) {
+      this->render_popup_page_update_(item, false, false);
+    }
+  }
+
   if (this->lifecycle_screensaver_due_) this->retry_lifecycle_screensaver_();
   if (this->screensaver_dismissal_due_) this->dismiss_screensaver_notification_();
 
@@ -999,8 +1010,21 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
   }
 
   if (!opening) {
+    const bool light_refresh = !input_select && item->is_type(entity_type::light);
+    if (light_refresh) {
+      const auto size = this->command_queue_.size();
+      this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+          [](const DisplayCommand &frame) { return frame.light_refresh; }), this->command_queue_.end());
+      if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+      this->light_refresh_pending_ = true;
+    }
     const bool has_payload = !this->command_buffer_.empty();
     const bool admitted = this->send_buffered_command_(true);
+    if (light_refresh) {
+      if (admitted && has_payload) this->command_queue_.back().light_refresh = true;
+      if (!has_payload) this->light_refresh_pending_ = false;
+      this->light_refresh_checked_revision_ = this->display_queue_revision_;
+    }
     if (admitted && has_payload && input_select && !this->command_queue_.empty())
       this->command_queue_.back().picker_entity = item->get_entity();
     return admitted;
@@ -1542,6 +1566,12 @@ void NSPanelLovelace::process_display_command_queue_() {
   this->command_buffer_.assign(frame.payload);
   this->command_queue_.pop_front();
   ++this->display_queue_revision_;
+  if (frame.light_refresh) {
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item != nullptr && !this->popup_is_input_select_ && item->is_type(entity_type::light))
+      this->render_light_detail_update_(item);
+    this->light_refresh_pending_ = false;
+  }
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());
   std::array<uint8_t, 4> crc_data = {
@@ -1657,18 +1687,21 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
   constexpr size_t MAX_QUEUE = 32;
   if (commands.size() > MAX_QUEUE) return false;
   size_t reclaimable = 0;
-  for (const auto &command : this->command_queue_) if (retire_unlock_clear && command.unlock_clear) ++reclaimable;
+  for (const auto &command : this->command_queue_)
+    if (command.light_refresh || (retire_unlock_clear && command.unlock_clear)) ++reclaimable;
   const size_t retained = this->command_queue_.size() - reclaimable;
   size_t victims = commands.size() > MAX_QUEUE - retained ? commands.size() - (MAX_QUEUE - retained) : 0;
   size_t available = 0;
-  for (const auto &command : this->command_queue_) if (command.optional && !(retire_unlock_clear && command.unlock_clear)) ++available;
+  for (const auto &command : this->command_queue_)
+    if (command.optional && !command.light_refresh && !(retire_unlock_clear && command.unlock_clear)) ++available;
   if (victims > available) {
     ESP_LOGW(TAG, "Display batch rejected: queue full");
     return false;
   }
   for (auto &frame : this->command_queue_) frame.picker_refresh = false;
+  this->light_refresh_pending_ = false;
   for (auto it = this->command_queue_.begin(); it != this->command_queue_.end();) {
-    if (retire_unlock_clear && it->unlock_clear) it = this->command_queue_.erase(it);
+    if (it->light_refresh || (retire_unlock_clear && it->unlock_clear)) it = this->command_queue_.erase(it);
     else if (victims && it->optional) { it = this->command_queue_.erase(it); --victims; }
     else ++it;
   }

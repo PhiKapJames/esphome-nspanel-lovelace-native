@@ -450,11 +450,14 @@ protected:
     bool picker_stale = false;
     bool picker_refresh = false;
     bool picker_timeout = false;
+    bool light_refresh = false;
     uint32_t timeout_generation = 0;
     uint32_t lifecycle_generation = 0;
   };
   bool dim_pending_{false};
   bool unlock_clear_pending_{false};
+  bool light_refresh_pending_{false};
+  uint32_t light_refresh_checked_revision_{0};
   std::deque<DisplayCommand> command_queue_;
   unsigned long command_last_sent_ = 0;
 
