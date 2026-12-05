@@ -18,10 +18,18 @@ static void test_outage_debounce() {
   panel.loop();
   server->state_subscribed = true;
   panel.loop();
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,30"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,40"));
+  check(panel.timeouts.count("btnpr") == 1, "new HA repeat is pending before stale callback runs");
   if (!extracted.empty()) extracted.mapped()();
-  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
-        calls[0].data == Data{{"entity_id", "light.test"}, {"brightness", "25"}},
-        "extracted HA repeat cannot replay after observed loss and reconnect");
+  check(calls.size() == 2 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}, {"brightness", "25"}} &&
+        calls[1].data == Data{{"entity_id", "light.test"}, {"brightness", "76"}} &&
+        panel.timeouts.count("btnpr") == 1,
+        "stale HA callback cannot dispatch or cancel a newer repeat");
+  panel.run_timeout();
+  check(calls.size() == 3 && calls[2].data == Data{{"entity_id", "light.test"}, {"brightness", "102"}},
+        "newer repeat still dispatches after stale callback");
 
   server->state_subscribed = false;
   panel.loop();
@@ -29,7 +37,7 @@ static void test_outage_debounce() {
   panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,40"));
   server->state_subscribed = true;
   panel.run_timeout();
-  check(calls.size() == 1, "offline HA presses cannot arm a replay after reconnect");
+  check(calls.size() == 3, "offline HA presses cannot arm a replay after reconnect");
 
   auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
   card->set_pin("1234");
@@ -41,7 +49,7 @@ static void test_outage_debounce() {
   panel.feed(Panel::encode("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234"));
   panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,70"));
   panel.run_timeout();
-  check(panel.page_mgr_.current_page() == secret && calls.size() == 1,
+  check(panel.page_mgr_.current_page() == secret && calls.size() == 3,
         "offline HA press preserves pending local PIN retry");
   panel.page_mgr_.find_page("vault", true);
   panel.feed(Panel::encode("event,buttonPress2,navigate.uuid.secret,button"));
@@ -56,7 +64,7 @@ static void test_outage_debounce() {
   panel.feed(Panel::encode("event,buttonPress2,alarm_control_panel.test,opnSensorNotify"));
   check(panel.timeouts.count("btnpr") == 1, "offline cached sensor popup repeat is queued");
   panel.run_timeout();
-  check(!panel.timeouts.count("btnpr") && calls.size() == 1, "offline cached sensor popup repeat completes locally");
+  check(!panel.timeouts.count("btnpr") && calls.size() == 3, "offline cached sensor popup repeat completes locally");
   server->state_subscribed = true;
 }
 
@@ -1255,19 +1263,19 @@ static void test_redundant_updates() {
     return panel.timeouts.count("light.duplicate") != 0;
   };
   check(update("state", "on"), "changed state schedules redraw");
-  check(!update("state", "on"), "identical state does not schedule redraw");
+  check(update("state", "on"), "identical state can recover an undelivered redraw");
   check(update("brightness", "128"), "changed brightness schedules redraw");
-  check(!update("brightness", "128"), "identical normalized brightness does not schedule redraw");
+  check(update("brightness", "128"), "identical normalized brightness can recover an undelivered redraw");
   check(update("color_mode", "a"), "changed attribute schedules redraw");
   check(update("color_mode", std::string("a\0b", 3)), "embedded NUL attribute change schedules redraw");
-  check(!update("color_mode", std::string("a\0b", 3)), "identical embedded NUL attribute does not schedule redraw");
+  check(update("color_mode", std::string("a\0b", 3)), "identical embedded NUL attribute can recover an undelivered redraw");
   check(update("effect_list", "['One']"), "changed effects schedule redraw");
-  check(!update("effect_list", "[\"One\"]"), "equivalent normalized effects do not schedule redraw");
+  check(update("effect_list", "[\"One\"]"), "equivalent effects can recover an undelivered redraw");
   panel.create_entity("select.duplicate");
   panel.on_entity_attribute_update_("select.duplicate", "options", "['One']");
   panel.timeouts.erase("select.duplicate");
   panel.on_entity_attribute_update_("select.duplicate", "options", "[\"One\"]");
-  check(!panel.timeouts.count("select.duplicate"), "equivalent normalized options do not schedule redraw");
+  check(panel.timeouts.count("select.duplicate"), "equivalent options can recover an undelivered redraw");
 }
 
 // Exercise the chart refresh through the HA callback and debounce timeout.

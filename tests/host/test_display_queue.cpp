@@ -47,6 +47,36 @@ int main() {
     check(p.tx == wire, "offline cached alarm popup sends exact framed wire payload");
     server.state_subscribed = true;
   }
+  for (bool evict : {false, true}) {
+    QueuePanel p;
+    auto light = p.create_entity("light.kelvin");
+    light->set_state("on");
+    light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+    light->set_attribute(ha_attr_type::color_mode, "color_temp");
+    light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+    light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    check(p.tx == [&]() { auto wire = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable"); auto timeout = Panel::encode("timeout~10"); wire.insert(wire.end(), timeout.begin(), timeout.end()); return wire; }(), "initial Kelvin popup submits valid slider exact wire");
+    p.tx.clear();
+    for (int i = 0; i < (evict ? 31 : 32); ++i) p.send_display_command("fill" + std::to_string(i));
+    p.on_entity_attribute_update_("light.kelvin", "color_temp_kelvin", "invalid");
+    p.run_timeout("light.kelvin");
+    if (evict) p.send_display_command("required");
+    check(p.queued() == 32, "rejected or evicted refresh retains 32-frame cap");
+    p.drain_one();
+    p.on_entity_attribute_update_("light.kelvin", "color_temp_kelvin", "invalid");
+    p.run_timeout("light.kelvin");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < (evict ? 31 : 32); ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (evict) { auto f = Panel::encode("required"); wire.insert(wire.end(), f.begin(), f.end()); }
+    auto corrected = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable");
+    wire.insert(wire.end(), corrected.begin(), corrected.end());
+    check(p.tx == wire, evict ? "same Kelvin callback repairs evicted refresh exact wire" : "same Kelvin callback repairs rejected refresh exact wire");
+  }
   {
     QueuePanel p;
     auto entity = p.create_entity("select.deferred");
