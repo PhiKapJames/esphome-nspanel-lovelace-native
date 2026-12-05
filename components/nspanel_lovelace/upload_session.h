@@ -16,6 +16,7 @@ namespace nspanel_lovelace {
 enum class HardenedUploadSessionState {
   IDLE,
   STAGING,        // block 0 submitted, waiting for worker result
+  WAITING_HANDSHAKE, // first block staged; display handshake pending across ticks
   SENDING,        // block sent, collecting reply fragments until explicit boundary
   STAGING_NEXT,   // next pinned range submitted, waiting for worker result
   WAITING_STARTUP,
@@ -23,11 +24,13 @@ enum class HardenedUploadSessionState {
   FAILED,
 };
 
+enum class DisplayBeginStatus { READY, PENDING, FAILED };
+
 // Step-driven hardened upload session. Transport provides:
 //   uint64_t now_ms();
 //   SubmitStatus submit(const UploadRequest &);
 //   TakeStatus take(UploadResult &);
-//   bool display_begin(uint32_t total);
+//   DisplayBeginStatus display_begin(uint32_t total);  // nonblocking; may return PENDING
 //   bool display_send(uint32_t offset, const uint8_t *data, uint32_t len);
 //   void display_abort();
 //   bool reply_complete() const;          // explicit reply-window-complete boundary
@@ -72,6 +75,9 @@ template <typename Transport> class HardenedUploadSession {
       case HardenedUploadSessionState::STAGING:
         this->step_staging_(now, true);
         break;
+      case HardenedUploadSessionState::WAITING_HANDSHAKE:
+        this->step_handshake_(now);
+        break;
       case HardenedUploadSessionState::SENDING:
         this->step_sending_();
         break;
@@ -108,6 +114,9 @@ template <typename Transport> class HardenedUploadSession {
     this->startup_deadline_ = 0;
     this->display_started_ = false;
     this->resumes_used_ = 0;
+    this->pending_data_.clear();
+    this->pending_offset_ = 0;
+    this->pending_len_ = 0;
     this->collector_.reset();
     this->startup_ = UploadStartupCollector{};
     this->admission_.reset();
@@ -177,11 +186,19 @@ template <typename Transport> class HardenedUploadSession {
       }
       this->total_ = out.total;
       this->etag_ = out.etag;
-      if (!this->t_.display_begin(this->total_)) {
+      this->pending_offset_ = 0;
+      this->pending_len_ = out.length;
+      this->pending_data_.assign(out.data.begin(), out.data.begin() + out.length);
+      const auto begin = this->t_.display_begin(this->total_);
+      if (begin == DisplayBeginStatus::FAILED) {
         this->fail_(false);
         return;
       }
       this->display_started_ = true;
+      if (begin == DisplayBeginStatus::PENDING) {
+        this->state_ = HardenedUploadSessionState::WAITING_HANDSHAKE;
+        return;
+      }
     } else {
       // pinned follow-up: total/etag must match, range must match what we asked for
       if (out.total != this->total_ || out.etag != this->etag_ || out.length != this->sent_len_ ||
@@ -190,26 +207,52 @@ template <typename Transport> class HardenedUploadSession {
         this->fail_(this->display_started_);
         return;
       }
+      this->pending_offset_ = this->sent_offset_;
+      this->pending_len_ = this->sent_len_;
+      this->pending_data_.assign(out.data.begin(), out.data.begin() + this->sent_len_);
     }
-    if (this->sent_offset_ >= this->total_ || out.length == 0 || out.length > this->total_ - this->sent_offset_) {
+    if (this->pending_offset_ >= this->total_ || this->pending_len_ == 0 ||
+        this->pending_len_ > this->total_ - this->pending_offset_) {
       this->fail_(this->display_started_);
       return;
     }
-    // For first block, offset/len come from staged result (block 0).
-    if (first) {
-      this->sent_offset_ = 0;
-      this->sent_len_ = out.length;
-    }
-    if (out.data.size() < this->sent_len_) {
+    if (this->pending_data_.size() < this->pending_len_) {
       this->fail_(this->display_started_);
       return;
     }
-    if (!this->t_.display_send(this->sent_offset_, out.data.data(), out.length)) {
+    this->sent_offset_ = this->pending_offset_;
+    this->sent_len_ = this->pending_len_;
+    if (!this->t_.display_send(this->sent_offset_, this->pending_data_.data(), this->sent_len_)) {
       this->fail_(this->display_started_);
       return;
     }
     this->collector_.reset();
     // keep sent_offset_/sent_len_ as the actual sent range for reply classification
+    this->pending_deadline_ = this->deadline_;
+    this->state_ = HardenedUploadSessionState::SENDING;
+  }
+
+  void step_handshake_(uint64_t /*now*/) {
+    const auto begin = this->t_.display_begin(this->total_);
+    if (begin == DisplayBeginStatus::PENDING) return;
+    if (begin == DisplayBeginStatus::FAILED) {
+      this->fail_(this->display_started_);
+      return;
+    }
+    // READY: send the already-staged first block (owned until ready)
+    if (this->pending_offset_ >= this->total_ || this->pending_len_ == 0 ||
+        this->pending_len_ > this->total_ - this->pending_offset_ ||
+        this->pending_data_.size() < this->pending_len_) {
+      this->fail_(this->display_started_);
+      return;
+    }
+    this->sent_offset_ = this->pending_offset_;
+    this->sent_len_ = this->pending_len_;
+    if (!this->t_.display_send(this->sent_offset_, this->pending_data_.data(), this->sent_len_)) {
+      this->fail_(this->display_started_);
+      return;
+    }
+    this->collector_.reset();
     this->pending_deadline_ = this->deadline_;
     this->state_ = HardenedUploadSessionState::SENDING;
   }
@@ -316,6 +359,9 @@ template <typename Transport> class HardenedUploadSession {
   uint64_t startup_deadline_{0};
   bool display_started_{false};
   uint32_t resumes_used_{0};
+  std::vector<uint8_t> pending_data_;
+  uint32_t pending_offset_{0};
+  uint32_t pending_len_{0};
   UploadReplyCollector collector_{};
   UploadStartupCollector startup_{};
   HardenedUploadAdmission admission_{};

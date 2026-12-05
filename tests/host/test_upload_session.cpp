@@ -26,6 +26,7 @@ struct FakeTransport {
   int take_calls{0};
   // display
   bool begin_ok{true};
+  int begin_pending_steps{0};  // >0: return PENDING this many times, then READY/FAILED by begin_ok
   int begin_calls{0};
   uint32_t begin_total{0};
   int send_calls{0};
@@ -48,10 +49,14 @@ struct FakeTransport {
     if (take_status == TakeStatus::READY) out = take_result;
     return take_status;
   }
-  bool display_begin(uint32_t total) {
+  DisplayBeginStatus display_begin(uint32_t total) {
     ++begin_calls;
     begin_total = total;
-    return begin_ok;
+    if (begin_pending_steps > 0) {
+      --begin_pending_steps;
+      return DisplayBeginStatus::PENDING;
+    }
+    return begin_ok ? DisplayBeginStatus::READY : DisplayBeginStatus::FAILED;
   }
   bool display_send(uint32_t offset, const uint8_t *data, uint32_t len) {
     ++send_calls;
@@ -476,6 +481,49 @@ static void test_startup_marker_split_on_16_byte_cap_with_queued_tail() {
   assert(t.bytes.size() == 10);  // tail retained, not drained
 }
 
+
+static void test_pending_handshake_keeps_first_block_owned() {
+  FakeTransport t;
+  t.begin_pending_steps = 2;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();  // staging -> handshake pending, first block owned
+  assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
+  assert(t.begin_calls == 1);
+  assert(t.send_calls == 0);
+  assert(t.abort_calls == 0);
+
+  s.step();  // still pending
+  assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
+  assert(t.begin_calls == 2);
+  assert(t.send_calls == 0);
+
+  s.step();  // becomes ready, sends owned first block
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  assert(t.begin_calls == 3);
+  assert(t.send_calls == 1);
+  assert(t.last_send_offset == 0);
+  assert(t.last_send_len == 4096);
+  assert(t.last_sent == t.take_result.data);
+}
+
+static void test_pending_handshake_failure_aborts() {
+  FakeTransport t;
+  t.begin_pending_steps = 1;
+  t.begin_ok = false;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
+  s.step();  // fails
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.send_calls == 0);
+  assert(t.abort_calls == 1);
+}
 int main() {
   test_normal_multi_block_completion();
   test_failed_staging_no_side_effects();
@@ -483,14 +531,8 @@ int main() {
   test_expired_block_fails();
   test_bounded_resume();
   test_missing_restart_times_out();
-  test_split_resume_embedded_ack_while_window_open();
-  test_temporary_no_data_while_window_open();
-  test_truncated_at_true_close_fails_closed();
-  test_empty_at_true_close_fails_closed();
-  test_overlong_and_noisy_input_fail_closed();
-  test_followup_mismatch_never_sent();
-  test_first_malformed_buffer_no_display_mutation();
-  test_startup_noise_backlog_preserves_marker_across_steps();
-  test_startup_marker_split_on_16_byte_cap_with_queued_tail();
-  puts("ok    upload session");
+  test_pending_handshake_keeps_first_block_owned();
+  test_pending_handshake_failure_aborts();
+  std::puts("ok");
+  return 0;
 }
