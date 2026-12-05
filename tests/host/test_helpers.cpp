@@ -14,6 +14,7 @@
 #include <climits>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace esphome::nspanel_lovelace;
@@ -154,11 +155,92 @@ static void test_convert_python_arr_str() {
         "convert_python_arr_str: empty entries skipped");
 }
 
+static void test_expand_unpadded_day() {
+  // The screensaver date path pre-resolves the glibc "%-d" padding flag, which
+  // ESP-IDF's strftime rejects; a failed ::strftime makes ESPHome core return the
+  // literal "ERROR" in place of the whole date. See update_datetime().
+  //
+  // Assert the normalized format string, not a rendered date: host glibc already
+  // understands "%-d" and would render correctly even if the substitution never ran.
+  std::string s = "%B %-d, %Y";
+  expand_unpadded_day(s, 3);
+  check(s == "%B 3, %Y", "expand_unpadded_day: padding token resolved");
+
+  s = "%-d/%-d";
+  expand_unpadded_day(s, 12);
+  check(s == "12/12", "expand_unpadded_day: every occurrence resolved");
+
+  s = "%-d";
+  expand_unpadded_day(s, 3);
+  check(s == "3", "expand_unpadded_day: token as the whole format");
+
+  s = "%A, %B %d, %Y";
+  expand_unpadded_day(s, 3);
+  check(s == "%A, %B %d, %Y", "expand_unpadded_day: padded %d left alone");
+
+  // "%%" is a literal percent; expanding inside it would leave "%3", which strftime
+  // rejects and so still renders as "ERROR".
+  s = "%%-d";
+  expand_unpadded_day(s, 3);
+  check(s == "%%-d", "expand_unpadded_day: %% escape left intact");
+
+  s = "%%%-d";
+  expand_unpadded_day(s, 3);
+  check(s == "%%3", "expand_unpadded_day: escape followed by an active token");
+
+  // "%E%" is a complete conversion, so the "-d" after it is literal text.
+  s = "%E%-d";
+  expand_unpadded_day(s, 3);
+  check(s == "%E%-d", "expand_unpadded_day: token after a modified conversion left intact");
+
+  // Skip newlib's '+' and conservatively skip glibc flags so their percent
+  // conversions never expose a false "%-d" match.
+  s = "%B %+%-d, %Y";
+  expand_unpadded_day(s, 3);
+  check(s == "%B %+%-d, %Y", "expand_unpadded_day: '+' conversion left intact");
+  s = "%#%-d %^%-d";
+  expand_unpadded_day(s, 3);
+  check(s == "%#%-d %^%-d", "expand_unpadded_day: '#'/'^' conversions left intact");
+
+  // The shim does not implement widths or combinations of padding flags.
+  s = "%_d %0d %2d %-2d %-0d %-d";
+  expand_unpadded_day(s, 3);
+  check(s == "%_d %0d %2d %-2d %-0d 3", "expand_unpadded_day: only plain %-d expands");
+
+  s = "%-m";
+  expand_unpadded_day(s, 3);
+  check(s == "%-m", "expand_unpadded_day: other padding flags untouched");
+
+  // Incomplete tails must be copied without reading past the end.
+  s = "%";
+  expand_unpadded_day(s, 3);
+  check(s == "%", "expand_unpadded_day: lone trailing percent");
+  s = "%-";
+  expand_unpadded_day(s, 3);
+  check(s == "%-", "expand_unpadded_day: trailing flag");
+  s = "%%%";
+  expand_unpadded_day(s, 3);
+  check(s == "%%%", "expand_unpadded_day: bare percent run");
+}
+
+static void test_expand_unpadded_hour() {
+  for (auto sample : {std::pair<int, const char *>{0, "12"}, {1, "1"}, {12, "12"}, {13, "1"}, {23, "11"}}) {
+    std::string format = "%-I:%M";
+    expand_unpadded_hour(format, sample.first);
+    check(format == std::string(sample.second) + ":%M", "expand_unpadded_hour: 12-hour boundaries");
+  }
+  std::string format = "%%-I %E%-I %%-I %I %-I";
+  expand_unpadded_hour(format, 9);
+  check(format == "%%-I %E%-I %%-I %I 9", "expand_unpadded_hour: escaped and padded formats preserved");
+}
+
 int main() {
   test_split_str();
   test_str_to_number();
   test_value_or_default();
   test_convert_python_arr_str();
+  test_expand_unpadded_day();
+  test_expand_unpadded_hour();
 
   printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,
          failures == 1 ? "" : "s");

@@ -56,10 +56,53 @@ inline void replace_all(
   s.swap(buf);
 }
 
-inline void replace_all(std::string &s, const char oldChar, const char newChar) {
-  size_t pos = std::string::npos;
-  while ((pos = s.find(oldChar, pos + 1)) != std::string::npos) {
-    s.at(pos) = newChar;
+// newlib rejects unpadded directives; preserve escaped conversions while expanding them.
+inline void expand_unpadded_value(std::string &format, const char *directive, uint8_t value) {
+  if (format.find(directive) == std::string::npos)
+    return;
+
+  std::string out;
+  out.reserve(format.size());
+  std::size_t i = 0;
+  while (i < format.size()) {
+    if (format[i] != '%') {
+      out += format[i++];
+      continue;
+    }
+    if (format.compare(i, 3, directive) == 0) {
+      out += std::to_string(value);
+      i += 3;
+      continue;
+    }
+    // Skip flags, width, and E/O so a percent conversion (e.g. %E%) stays intact.
+    // Accept extra flags only for skipping, not for rewriting a conversion.
+    std::size_t j = i + 1;
+    while (j < format.size() && (format[j] == '-' || format[j] == '_' || format[j] == '0' ||
+                                 format[j] == '^' || format[j] == '#' || format[j] == '+'))
+      j++;
+    while (j < format.size() && format[j] >= '0' && format[j] <= '9')
+      j++;
+    if (j < format.size() && (format[j] == 'E' || format[j] == 'O'))
+      j++;
+    const std::size_t end = (j < format.size()) ? j + 1 : j;
+    out.append(format, i, end - i);
+    i = end;
+  }
+  format.swap(out);
+}
+
+inline void expand_unpadded_day(std::string &format, uint8_t day_of_month) {
+  expand_unpadded_value(format, "%-d", day_of_month);
+}
+
+inline void expand_unpadded_hour(std::string &format, uint8_t hour) {
+  expand_unpadded_value(format, "%-I", hour % 12 == 0 ? 12 : hour % 12);
+}
+
+template<typename StringT>
+inline void replace_all(StringT &s, const char oldChar, const char newChar) {
+  for (size_t pos = 0; (pos = s.find(oldChar, pos)) != StringT::npos; ++pos) {
+    s[pos] = newChar;
   }
 }
 
