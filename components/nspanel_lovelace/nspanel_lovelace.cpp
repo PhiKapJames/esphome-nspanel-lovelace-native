@@ -1019,9 +1019,8 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
       this->light_refresh_pending_ = true;
     }
     const bool has_payload = !this->command_buffer_.empty();
-    const bool admitted = this->send_buffered_command_(true);
+    const bool admitted = this->send_buffered_command_(true, false, false, false, light_refresh);
     if (light_refresh) {
-      if (admitted && has_payload) this->command_queue_.back().light_refresh = true;
       if (!has_payload) this->light_refresh_pending_ = false;
       this->light_refresh_checked_revision_ = this->display_queue_revision_;
     }
@@ -1642,7 +1641,7 @@ void NSPanelLovelace::process_display_command_queue_() {
   }
 }
 
-bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned, bool unlock_clear) {
+bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned, bool unlock_clear, bool light_refresh) {
   if (this->command_buffer_.empty()) return true;
   if (unlock_clear && std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
       [](const DisplayCommand &command) { return command.unlock_clear; })) {
@@ -1670,6 +1669,7 @@ bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bo
     this->command_queue_.erase(it);
   }
   this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned, unlock_clear});
+  this->command_queue_.back().light_refresh = light_refresh;
   ++this->display_queue_revision_;
   this->command_buffer_.clear();
   return true;
