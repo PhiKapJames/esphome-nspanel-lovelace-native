@@ -9,6 +9,11 @@
 //  - https://nextion.tech/instruction-set/
 
 #include "nspanel_lovelace.h"
+#include "upload_startup.h"
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+#include "upload_admission.h"
+#include "upload_worker_idf.h"
+#endif
 
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
@@ -256,9 +261,39 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     return false;
   }
 
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  if (url.rfind("https://", 0) != 0) {
+    ESP_LOGE(TAG, "Hardened TFT upload requires https:// URL");
+    return false;
+  }
+  // Admission gate: stage block 0 through the worker before any display/baud/queue
+  // mutation. HTTP runs only in the worker task; this loop polls with fresh
+  // same-clock samples and never hands a late/expired result to UART.
+  auto staged = upload_stage_first_block(
+      url, 15000,
+      [](const UploadRequest &r) { return upload_worker_try_submit(r); },
+      [](UploadResult &r) { return upload_worker_try_take(r); },
+      []() { return static_cast<uint64_t>(millis()); },
+      [](uint32_t ms) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        App.feed_wdt();
+      });
+  if (!staged.ok) {
+    ESP_LOGE(TAG, "Hardened TFT upload admission failed; no display mutation performed");
+    return false;
+  }
+  // Block 0 is staged and worker-validated. The hardened UART transfer path
+  // (subsequent worker-fetched blocks, UploadReplyCollector ACK/resume with
+  // bounded receive windows, and parsed startup-frame confirmation) is not
+  // wired in this slice. Keep the unfinished flash path unexposed: do not
+  // mutate display/baud/queue, do not fall through to legacy.
+  ESP_LOGE(TAG, "Hardened TFT upload transfer not wired; block 0 staged, flash path unexposed");
+  return false;
+#else
   this->is_updating_ = true;
   // Start each attempt from the first-block probe so the retry script is deterministic
   this->upload_first_chunk_sent_ = false;
+#endif
 
   std::string recv_res;
   if (Configuration::get_model() != nspanel_model_t::unknown) {
@@ -508,6 +543,7 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   esp_http_client_cleanup(http_client);
   ESP_LOGD(TAG, "Connection closed");
   return this->upload_end_(true);
+#endif
 }
 
 bool NSPanelLovelace::upload_end_(bool successful) {
@@ -523,6 +559,31 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     // The display finishes writing and restarts by itself after the last block.
     // Cutting its power here leaves it showing "System data ERROR!".
     ESP_LOGI(TAG, "Nextion TFT upload finished, waiting for the display before rebooting");
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+    UploadStartupCollector startup;
+    const uint32_t wait_start = millis();
+    uint16_t seen_bytes = 0;
+    while (millis() - wait_start < 30000 && !startup.found()) {
+      uint8_t c;
+      while (this->available() && this->read_byte(&c)) {
+        startup.add(c);
+        if (++seen_bytes == 0) seen_bytes = 0xFFFF;  // saturate
+        if (startup.found()) break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
+      App.feed_wdt();
+    }
+    const bool confirmed = startup.found();
+    ESP_LOGI(TAG, "Display %s startup frame after %" PRIu32 " ms", confirmed ? "sent" : "gave no confirmed",
+             millis() - wait_start);
+    if (confirmed) {
+      App.safe_reboot();
+    } else {
+      ESP_LOGE(TAG, "Startup not confirmed after TFT upload; not rebooting panel");
+      this->soft_reset_display();
+      return false;
+    }
+#else
     std::string recv_string;
     const uint32_t wait_start = millis();
     while (millis() - wait_start < 30000 && recv_string.find("startup") == std::string::npos) {
@@ -536,6 +597,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     }
     ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", recv_string.find("startup") != std::string::npos ? "restarted" : "gave no startup message", millis() - wait_start);
     App.safe_reboot();
+#endif
   } else {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
     this->soft_reset_display();

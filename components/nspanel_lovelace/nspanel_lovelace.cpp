@@ -1,4 +1,7 @@
 #include "nspanel_lovelace.h"
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+#include "upload_worker_idf.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -70,6 +73,11 @@ void NSPanelLovelace::setup() {
 #ifdef USE_NSPANEL_TFT_UPLOAD
   // Member is only declared when the uploader is compiled in.
   this->default_baud_rate_ = this->parent_->get_baud_rate();
+#endif
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  if (!upload_worker_init()) {
+    ESP_LOGE(TAG, "Hardened TFT upload worker failed to initialize");
+  }
 #endif
 
   this->restore_state_();
