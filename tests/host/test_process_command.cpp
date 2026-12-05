@@ -604,15 +604,28 @@ static void test_numeric_render() {
   media_card.render(buffer);
   check(buffer.find("media_player.test~~~~~0~") != std::string::npos, "bad media volume renders safe fallback");
 
-  const char *ranges[][4] = {{"200", "200", "200", "14"}, {"500", "153", "200", "14"}, {"-1", "66036", "200", "14"},
-      {"200", "201", "2147483647", "100"}, {"200", "201", "-2147483648", "0"}};
+  const char *ranges[][4] = {
+      // min_k, max_k, value_k, expected_slider (0=max_k/cool, 100=min_k/warm)
+      {"2000", "6500", "6500", "0"},
+      {"2000", "6500", "2000", "100"},
+      {"2000", "6500", "3000", "78"},
+      {"2000", "6500", "2147483647", "0"},   // clamp above max_k -> coolest
+      {"2000", "6500", "-2147483648", "disable"}, // invalid negative -> disabled
+      {"3000", "3000", "3000", "disable"},    // equal bounds -> disabled/predictable
+      {"0", "6500", "3000", "disable"},       // zero bound -> disabled
+      {"6500", "2000", "3000", "disable"},    // reversed bounds -> disabled
+  };
   for (const auto &[min, max, value, expected] : ranges) {
     Entity light("light.test");
-    light.set_attribute(ha_attr_type::min_mireds, min);
-    light.set_attribute(ha_attr_type::max_mireds, max);
-    light.set_attribute(ha_attr_type::color_temp, value);
-    check(light.get_attribute(ha_attr_type::color_temp) == expected,
-          std::string("mired conversion with bounds ") + min + ".." + max + " and value " + value);
+    light.set_attribute(ha_attr_type::min_color_temp_kelvin, min);
+    light.set_attribute(ha_attr_type::max_color_temp_kelvin, max);
+    light.set_attribute(ha_attr_type::color_temp_kelvin, value);
+    const auto slider = color_temp_kelvin_slider(
+        light.get_attribute(ha_attr_type::min_color_temp_kelvin),
+        light.get_attribute(ha_attr_type::max_color_temp_kelvin),
+        light.get_attribute(ha_attr_type::color_temp_kelvin));
+    check(slider == expected,
+          std::string("kelvin conversion with bounds ") + min + ".." + max + " and value " + value);
   }
 
   Panel panel;
@@ -1213,6 +1226,150 @@ static void test_chart_refresh_scope() {
         "cardPower still refreshes for any sensor update");
 }
 
+static std::string light_temperature_field() {
+  for (const auto &message : display) {
+    if (message.rfind("entityUpdateDetail~uuid.", 0) != 0) continue;
+    size_t start = 0;
+    for (int i = 0; i < 6; ++i) {
+      start = message.find('~', start);
+      if (start == std::string::npos) return "<missing>";
+      ++start;
+    }
+    return message.substr(start, message.find('~', start) - start);
+  }
+  return "<missing>";
+}
+
+static void test_light_temperature_refresh() {
+  Panel panel;
+  auto light = panel.create_entity("light.refresh");
+  auto page = panel.create_page<EntitiesCard>("refresh-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("refresh", light));
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp', 'rgb']");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.refresh");
+  check(light_temperature_field() == "disable", "missing bounds disable exact temperature field");
+  auto update = [&](const char *attribute, const std::string &value) {
+    display.clear();
+    panel.on_entity_attribute_update_("light.refresh", attribute, value);
+    panel.run_timeout("light.refresh");
+  };
+  update("min_color_temp_kelvin", "2000");
+  check(light_temperature_field() == "disable", "one late bound keeps temperature disabled");
+  update("max_color_temp_kelvin", "6500");
+  check(light_temperature_field() == "78", "late bounds refresh temperature to 78");
+  for (const char *invalid : {"garbage", "0", "-1", "2147483648"}) {
+    update("color_temp_kelvin", invalid);
+    check(light_temperature_field() == "disable", std::string("invalid current disables temperature: ") + invalid);
+    update("color_temp_kelvin", "3000");
+    check(light_temperature_field() == "78", "valid current restores temperature after invalid");
+  }
+  update("color_temp_kelvin", std::string("3000\0junk", 9));
+  check(light_temperature_field() == "disable", "embedded NUL current clears cached temperature");
+  update("color_temp_kelvin", "3000");
+  check(light_temperature_field() == "78", "valid current restores temperature after embedded NUL");
+  update("color_mode", "rgb");
+  check(light_temperature_field() == "unknown", "valid bounds in RGB mode advertise unknown temperature");
+  for (const char *mode : {"rgb", "color_temp"}) {
+    if (std::string(mode) == "color_temp") update("color_mode", mode);
+    for (const char *invalid : {"2000", "1000", "0", "bad", "2147483648"}) {
+      update("max_color_temp_kelvin", invalid);
+      check(light_temperature_field() == "disable", std::string("invalid bounds disable ") + mode + ": " + invalid);
+      calls.clear();
+      panel.frame("event,buttonPress2,uuid.refresh,colorTempSlider,50");
+      check(calls.empty(), "invalid bounds reject temperature action");
+      update("max_color_temp_kelvin", "6500");
+      check(light_temperature_field() == (std::string(mode) == "rgb" ? "unknown" : "78"),
+            "restored bounds restore temperature control");
+    }
+  }
+  check(color_temp_kelvin_slider(std::string("2000"), std::string("6500"), std::string("0")) == "disable",
+        "nonpositive current is rejected by slider helper");
+}
+
+static void test_light_color_temp_kelvin() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+
+  // Kelvin-only fixture enables and correctly positions temperature control.
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.light");
+  check(light_temperature_field() == "78",
+        "kelvin-only light renders slider at 78 for 3000K in 2000-6500K");
+
+  // Both slider endpoints send values within the actual light's supported range.
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.light,colorTempSlider,0");
+  check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
+        calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "6500"}},
+        "slider 0 sends max kelvin (cool end)");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.light,colorTempSlider,100");
+  check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
+        calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "2000"}},
+        "slider 100 sends min kelvin (warm end)");
+
+  // Different temperature ranges behave correctly.
+  Panel panel2;
+  auto light2 = panel2.create_entity("light.kitchen");
+  auto page2 = panel2.create_page<EntitiesCard>("kitchen-page");
+  page2->add_item(std::make_shared<EntitiesCardEntityItem>("kitchen", light2));
+  light2->set_state("on");
+  light2->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light2->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light2->set_attribute(ha_attr_type::min_color_temp_kelvin, "2700");
+  light2->set_attribute(ha_attr_type::max_color_temp_kelvin, "5000");
+  light2->set_attribute(ha_attr_type::color_temp_kelvin, "2700");
+  display.clear();
+  panel2.frame("event,pageOpenDetail,popupLight,uuid.kitchen");
+  check(light_temperature_field() == "100",
+        "2700K in 2700-5000K renders slider at warm end");
+
+  // Receiving current value before limits produces same final result as limits first.
+  Panel panel3;
+  auto light3 = panel3.create_entity("light.late");
+  auto page3 = panel3.create_page<EntitiesCard>("late-page");
+  page3->add_item(std::make_shared<EntitiesCardEntityItem>("late", light3));
+  light3->set_state("on");
+  light3->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light3->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light3->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  light3->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light3->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  display.clear();
+  panel3.frame("event,pageOpenDetail,popupLight,uuid.late");
+  check(light_temperature_field() == "78",
+        "value before limits produces same slider position once limits arrive");
+
+  // Missing or invalid attributes leave the control in a predictable state.
+  Panel panel4;
+  auto light4 = panel4.create_entity("light.bad");
+  auto page4 = panel4.create_page<EntitiesCard>("bad-page");
+  page4->add_item(std::make_shared<EntitiesCardEntityItem>("bad", light4));
+  light4->set_state("on");
+  light4->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light4->set_attribute(ha_attr_type::color_mode, "color_temp");
+  // No kelvin attrs set - control should be disabled/predictable
+  display.clear();
+  panel4.frame("event,pageOpenDetail,popupLight,uuid.bad");
+  check(light_temperature_field() == "disable",
+        "missing kelvin attrs leave temperature control disabled");
+  calls.clear();
+  panel4.frame("event,buttonPress2,uuid.bad,colorTempSlider,50");
+  check(calls.empty(), "missing/invalid kelvin attrs do not produce service call");
+}
+
 int main() {
   api::APIServer server;
   server.state_subscribed = true;
@@ -1226,6 +1383,8 @@ int main() {
   test_popup_selection();
   test_media_source_subscription_refresh();
   test_light_effect_popup();
+  test_light_color_temp_kelvin();
+  test_light_temperature_refresh();
   test_effect_utf8();
   test_cover_popup();
   test_details();

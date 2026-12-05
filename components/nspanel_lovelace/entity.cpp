@@ -298,14 +298,12 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     if (!str_to_int(value, brightness_val)) return;
     const int scaled = static_cast<int>(round(scale_value(brightness_val, {0, 255}, {0, 100})));
     slot.assign(std::to_string(scaled).c_str());
-  } else if (attr == ha_attr_type::color_temp) {
-    const auto range = mired_range(this->get_attribute(ha_attr_type::min_mireds),
-                                   this->get_attribute(ha_attr_type::max_mireds));
-    int temp_val = 0;
-    if (!str_to_int(value, temp_val)) return;
-    const double temp = std::clamp(static_cast<double>(temp_val), range[0], range[1]);
-    const int scaled = static_cast<int>(round(scale_value(temp, range, {0, 100})));
-    slot.assign(std::to_string(scaled).c_str());
+  } else if (attr == ha_attr_type::color_temp_kelvin) {
+    int kelvin = 0;
+    if (!str_to_int(value, kelvin) || kelvin <= 0)
+      slot.clear();
+    else
+      slot.assign(std::to_string(kelvin).c_str());
   } else if (attr == ha_attr_type::supported_color_modes ||
       attr == ha_attr_type::preset_modes ||
       attr == ha_attr_type::swing_modes ||
