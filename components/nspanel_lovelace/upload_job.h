@@ -5,6 +5,10 @@
 namespace esphome::nspanel_lovelace {
 
 // Calls must be serialized; ticks are non-wrapping monotonic uint64_t values.
+// For each successful start, the owner must call exactly one of start_failed
+// (only if no worker can complete) or worker_finished (after worker cleanup).
+// A timed-out running worker retains its reservation until worker_finished;
+// neither stale nor duplicate completion may be applied to a later reservation.
 class UploadJob {
  public:
   bool start(uint64_t now, uint64_t timeout) {

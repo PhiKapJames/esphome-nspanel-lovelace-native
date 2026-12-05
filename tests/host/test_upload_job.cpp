@@ -28,5 +28,14 @@ int main() {
   assert(job.start(146, 10));
   job.worker_finished(200);
   assert(job.start(201, 10));
+  UploadJob replacement;
+  assert(replacement.start(1000, 10));
+  replacement.worker_finished(1001);
+  assert(!replacement.start(1009, 10));
+  assert(replacement.start(1010, 10));
+  assert(!replacement.consume(1010));
+  replacement.worker_finished(1011);
+  assert(replacement.consume(1011));
+  assert(!replacement.consume(1011));
   puts("ok    upload job lifecycle");
 }
