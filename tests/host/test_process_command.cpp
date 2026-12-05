@@ -13,6 +13,7 @@ static void test_outage_debounce() {
   panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,10"));
   panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,20"));
   auto extracted = panel.timeouts.extract("btnpr");
+  check(!extracted.empty(), "HA repeat callback was actually extracted before loss");
   server->state_subscribed = false;
   panel.loop();
   server->state_subscribed = true;
@@ -1245,9 +1246,31 @@ static void test_chart_card_render() {
         "one byte past 275 in the header emits nothing");
 }
 
-// The cardChart sensor-refresh branch, driven through the real HA state
-// callback, debounce timeout, force flag and render queue (loop consumes the
-// flag into render_item_update_), not a direct ChartCard.render call.
+static void test_redundant_updates() {
+  Panel panel;
+  panel.create_entity("light.duplicate");
+  auto update = [&](const std::string &attribute, const std::string &value) {
+    panel.timeouts.erase("light.duplicate");
+    panel.on_entity_attribute_update_("light.duplicate", attribute, value);
+    return panel.timeouts.count("light.duplicate") != 0;
+  };
+  check(update("state", "on"), "changed state schedules redraw");
+  check(!update("state", "on"), "identical state does not schedule redraw");
+  check(update("brightness", "128"), "changed brightness schedules redraw");
+  check(!update("brightness", "128"), "identical normalized brightness does not schedule redraw");
+  check(update("color_mode", "a"), "changed attribute schedules redraw");
+  check(update("color_mode", std::string("a\0b", 3)), "embedded NUL attribute change schedules redraw");
+  check(!update("color_mode", std::string("a\0b", 3)), "identical embedded NUL attribute does not schedule redraw");
+  check(update("effect_list", "['One']"), "changed effects schedule redraw");
+  check(!update("effect_list", "[\"One\"]"), "equivalent normalized effects do not schedule redraw");
+  panel.create_entity("select.duplicate");
+  panel.on_entity_attribute_update_("select.duplicate", "options", "['One']");
+  panel.timeouts.erase("select.duplicate");
+  panel.on_entity_attribute_update_("select.duplicate", "options", "[\"One\"]");
+  check(!panel.timeouts.count("select.duplicate"), "equivalent normalized options do not schedule redraw");
+}
+
+// Exercise the chart refresh through the HA callback and debounce timeout.
 static void test_chart_refresh_scope() {
   Panel panel;
   auto in1 = panel.create_entity("sensor.in1");
@@ -1450,6 +1473,7 @@ int main() {
   test_unlock_card_press();
   test_pin_trace_redacted_but_callback_raw();
   test_chart_card_render();
+  test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
   return failures != 0;

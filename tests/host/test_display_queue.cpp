@@ -36,6 +36,19 @@ int main() {
   api::global_api_server = &server;
   {
     QueuePanel p;
+    auto alarm = p.create_entity("alarm_control_panel.offline");
+    alarm->set_attribute(ha_attr_type::open_sensors, "door");
+    server.state_subscribed = false;
+    p.event("event,buttonPress2,alarm_control_panel.offline,opnSensorNotify");
+    while (p.queued()) p.drain_one();
+    auto wire = Panel::encode("pageType~popupNotify");
+    auto detail = Panel::encode("entityUpdateDetail~~~65535~~65535~~65535~- door\r\n~65535~0");
+    wire.insert(wire.end(), detail.begin(), detail.end());
+    check(p.tx == wire, "offline cached alarm popup sends exact framed wire payload");
+    server.state_subscribed = true;
+  }
+  {
+    QueuePanel p;
     auto entity = p.create_entity("select.deferred");
     p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
     p.on_entity_attribute_update_("select.deferred", "options", "['One','Two']");

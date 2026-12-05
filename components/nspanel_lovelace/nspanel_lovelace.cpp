@@ -2726,6 +2726,8 @@ void NSPanelLovelace::on_entity_attribute_update_(
   auto ha_attr = to_ha_attr(attr_name);
   if (ha_attr == ha_attr_type::unknown) return;
 
+  const auto previous_state = ha_attr == ha_attr_type::state ? entity->get_state() : std::string{};
+  const auto previous_attribute = entity->get_attribute(ha_attr);
   const auto previous_effects = ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light) ?
       entity->get_effects() : std::vector<std::string>{};
   if (ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light)) {
@@ -2820,6 +2822,12 @@ void NSPanelLovelace::on_entity_attribute_update_(
     ha_attr == ha_attr_type::state
       ? entity->get_state().c_str()
       : entity->get_attribute(ha_attr).c_str());
+
+  const bool changed = ha_attr == ha_attr_type::state ? previous_state != entity->get_state() :
+      indexed_list ? previous != entity->get_selection_options() :
+      ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light) ?
+          previous_effects != entity->get_effects() : previous_attribute != entity->get_attribute(ha_attr);
+  if (!changed) return;
 
   // Tilt is not shown on the tile. Refresh only the matching open cover popup.
   if (ha_attr == ha_attr_type::current_tilt_position && entity->is_type(entity_type::cover)) {
