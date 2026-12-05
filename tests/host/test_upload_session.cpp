@@ -34,8 +34,9 @@ struct FakeTransport {
   std::vector<uint8_t> last_sent;
   int abort_calls{0};
   // reply/startup byte stream
-  bool reply_window{false};
+  bool reply_window_complete{false};
   std::deque<uint8_t> bytes;
+  int read_calls{0};
 
   SubmitStatus submit(const UploadRequest &req) {
     ++submit_calls;
@@ -60,8 +61,9 @@ struct FakeTransport {
     return true;
   }
   void display_abort() { ++abort_calls; }
-  bool reply_ready() const { return reply_window; }
+  bool reply_complete() const { return reply_window_complete; }
   bool read_byte(uint8_t &b) {
+    ++read_calls;
     if (bytes.empty()) return false;
     b = bytes.front();
     bytes.pop_front();
@@ -104,7 +106,7 @@ static void test_normal_multi_block_completion() {
   assert(t.last_send_len == 4096);
 
   // ACK first block -> submit pinned next range
-  t.reply_window = true;
+  t.reply_window_complete = true;
   push(t, {0x05});
   t.take_status = TakeStatus::NONE;
   s.step();
@@ -114,7 +116,7 @@ static void test_normal_multi_block_completion() {
   assert(t.last_request.end == 8191);
   assert(t.last_request.expected_total == 9000);
   assert(t.last_request.pin == "\"v1\"");
-  t.reply_window = false;
+  t.reply_window_complete = false;
 
   // stage and send second block
   t.take_status = TakeStatus::READY;
@@ -125,7 +127,7 @@ static void test_normal_multi_block_completion() {
   assert(t.last_send_len == 4096);
 
   // ACK second block -> final range
-  t.reply_window = true;
+  t.reply_window_complete = true;
   t.bytes.clear();
   push(t, {0x05});
   t.take_status = TakeStatus::NONE;
@@ -133,7 +135,7 @@ static void test_normal_multi_block_completion() {
   assert(t.submit_calls == 3);
   assert(t.last_request.start == 8192);
   assert(t.last_request.end == 8999);
-  t.reply_window = false;
+  t.reply_window_complete = false;
   t.take_status = TakeStatus::READY;
   t.take_result = ok_result(9000, 808, "\"v1\"", 0xCC);
   s.step();
@@ -142,13 +144,13 @@ static void test_normal_multi_block_completion() {
   assert(t.last_send_len == 808);
 
   // Final ACK then startup confirmation
-  t.reply_window = true;
+  t.reply_window_complete = true;
   t.bytes.clear();
   push(t, {0x05});
   s.step();
   assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
   assert(!s.confirmed());
-  t.reply_window = false;
+  t.reply_window_complete = false;
   push(t, {0x88, 0xFF, 0xFF, 0xFF});
   s.step();
   assert(s.state() == HardenedUploadSessionState::CONFIRMED);
@@ -186,7 +188,7 @@ static void test_invalid_reply_aborts() {
   t.take_result = ok_result(9000, 4096, "\"v1\"");
   s.step();
   assert(s.state() == HardenedUploadSessionState::SENDING);
-  t.reply_window = true;
+  t.reply_window_complete = true;
   push(t, {0x09});
   s.step();
   assert(s.state() == HardenedUploadSessionState::FAILED);
@@ -212,7 +214,7 @@ static void test_bounded_resume() {
   t.take_result = ok_result(9000, 4096, "\"v1\"");
   s.step();
   // resume to offset 100
-  t.reply_window = true;
+  t.reply_window_complete = true;
   push(t, {0x08, 100, 0, 0, 0});
   t.take_status = TakeStatus::NONE;
   s.step();
@@ -221,7 +223,7 @@ static void test_bounded_resume() {
   assert(t.last_request.end == 4195);
   assert(t.last_request.expected_total == 9000);
   assert(t.last_request.pin == "\"v1\"");
-  t.reply_window = false;
+  t.reply_window_complete = false;
   t.take_status = TakeStatus::READY;
   t.take_result = ok_result(9000, 4096, "\"v1\"", 0xDD);
   s.step();
@@ -229,7 +231,7 @@ static void test_bounded_resume() {
   assert(t.last_send_len == 4096);
 
   // exhaust resume budget: second nonzero resume should fail
-  t.reply_window = true;
+  t.reply_window_complete = true;
   t.bytes.clear();
   push(t, {0x08, 200, 0, 0, 0});
   t.take_status = TakeStatus::NONE;
@@ -245,17 +247,171 @@ static void test_missing_restart_times_out() {
   t.take_status = TakeStatus::READY;
   t.take_result = ok_result(4096, 4096, "\"v1\"");
   s.step();  // stage + send
-  t.reply_window = true;
+  t.reply_window_complete = true;
   push(t, {0x05});
   s.step();  // final advance -> waiting startup
   assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
-  t.reply_window = false;
+  t.reply_window_complete = false;
   // no startup bytes, time passes beyond startup deadline
   t.now_ms_value = 2000;
   s.step();
   assert(s.state() == HardenedUploadSessionState::FAILED);
   assert(!s.confirmed());
   assert(t.abort_calls == 1);
+}
+
+static void test_split_resume_embedded_ack_while_window_open() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = false;
+  push(t, {0x08, 0x00});
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  assert(t.submit_calls == 1);
+  push(t, {0x05, 0x00, 0x00});  // resume offset 0x00000500, contains embedded ACK byte
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  t.reply_window_complete = true;
+  t.take_status = TakeStatus::NONE;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::STAGING_NEXT);
+  assert(t.submit_calls == 2);
+  assert(t.last_request.start == 0x00000500U);
+  assert(t.last_request.expected_total == 9000);
+  assert(t.last_request.pin == "\"v1\"");
+}
+
+static void test_temporary_no_data_while_window_open() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = false;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  assert(t.abort_calls == 0);
+  push(t, {0x05});
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  t.reply_window_complete = true;
+  t.take_status = TakeStatus::NONE;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::STAGING_NEXT);
+}
+
+static void test_truncated_at_true_close_fails_closed() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = false;
+  push(t, {0x08, 0x01});
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::SENDING);
+  t.reply_window_complete = true;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.abort_calls == 1);
+}
+
+static void test_empty_at_true_close_fails_closed() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = true;  // boundary closes with no bytes
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.abort_calls == 1);
+}
+
+static void test_overlong_and_noisy_input_fail_closed() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = true;
+  for (int i = 0; i < 200; ++i) t.bytes.push_back(0xFF);
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.abort_calls == 1);
+  assert(t.read_calls < 500);
+}
+
+static void test_followup_mismatch_never_sent() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "\"v1\"");
+  s.step();
+  t.reply_window_complete = true;
+  push(t, {0x05});
+  t.take_status = TakeStatus::NONE;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::STAGING_NEXT);
+  t.reply_window_complete = false;
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9001, 4096, "\"v1\"");
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.send_calls == 1);
+  assert(t.abort_calls == 1);
+
+  FakeTransport t2;
+  HardenedUploadSession<FakeTransport> s2(t2);
+  assert(s2.begin("https://x/fw.tft", 9000, 5000));
+  t2.take_status = TakeStatus::READY;
+  t2.take_result = ok_result(9000, 4096, "\"v1\"");
+  s2.step();
+  t2.reply_window_complete = true;
+  push(t2, {0x05});
+  t2.take_status = TakeStatus::NONE;
+  s2.step();
+  t2.reply_window_complete = false;
+  t2.take_status = TakeStatus::READY;
+  t2.take_result = ok_result(9000, 4096, "\"v1\"");
+  t2.take_result.data.assign(10, 0xAA);
+  s2.step();
+  assert(s2.state() == HardenedUploadSessionState::FAILED);
+  assert(t2.send_calls == 1);
+  assert(t2.abort_calls == 1);
+}
+
+static void test_first_malformed_buffer_no_display_mutation() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t);
+  assert(s.begin("https://x/fw.tft", 9000, 5000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(9000, 4096, "");
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.begin_calls == 0);
+  assert(t.send_calls == 0);
+  assert(t.abort_calls == 0);
+
+  FakeTransport t2;
+  HardenedUploadSession<FakeTransport> s2(t2);
+  assert(s2.begin("https://x/fw.tft", 9000, 5000));
+  t2.take_status = TakeStatus::READY;
+  t2.take_result = ok_result(9000, 4096, "\"v1\"");
+  t2.take_result.data.assign(100, 0xAA);
+  s2.step();
+  assert(s2.state() == HardenedUploadSessionState::FAILED);
+  assert(t2.begin_calls == 0);
+  assert(t2.send_calls == 0);
 }
 
 int main() {
@@ -265,5 +421,12 @@ int main() {
   test_expired_block_fails();
   test_bounded_resume();
   test_missing_restart_times_out();
+  test_split_resume_embedded_ack_while_window_open();
+  test_temporary_no_data_while_window_open();
+  test_truncated_at_true_close_fails_closed();
+  test_empty_at_true_close_fails_closed();
+  test_overlong_and_noisy_input_fail_closed();
+  test_followup_mismatch_never_sent();
+  test_first_malformed_buffer_no_display_mutation();
   puts("ok    upload session");
 }

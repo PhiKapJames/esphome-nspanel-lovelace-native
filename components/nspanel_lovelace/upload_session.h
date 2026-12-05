@@ -16,7 +16,7 @@ namespace nspanel_lovelace {
 enum class HardenedUploadSessionState {
   IDLE,
   STAGING,        // block 0 submitted, waiting for worker result
-  SENDING,        // block staged/sent, waiting for reply window
+  SENDING,        // block sent, collecting reply fragments until explicit boundary
   STAGING_NEXT,   // next pinned range submitted, waiting for worker result
   WAITING_STARTUP,
   CONFIRMED,
@@ -30,8 +30,8 @@ enum class HardenedUploadSessionState {
 //   bool display_begin(uint32_t total);
 //   bool display_send(uint32_t offset, const uint8_t *data, uint32_t len);
 //   void display_abort();
-//   bool reply_ready() const;
-//   bool read_byte(uint8_t &b);
+//   bool reply_complete() const;          // explicit reply-window-complete boundary
+//   bool read_byte(uint8_t &b);           // nonblocking; current-phase bytes only
 // One serialized owner. No blocking. One monotonic ms time source.
 template <typename Transport> class HardenedUploadSession {
  public:
@@ -90,6 +90,8 @@ template <typename Transport> class HardenedUploadSession {
   bool confirmed() const { return this->state_ == HardenedUploadSessionState::CONFIRMED; }
 
  private:
+  static constexpr uint8_t kReadCap = 16;
+
   bool past_deadline_(uint64_t now) const {
     return now >= this->deadline_ || now >= this->pending_deadline_;
   }
@@ -116,6 +118,41 @@ template <typename Transport> class HardenedUploadSession {
     this->state_ = HardenedUploadSessionState::FAILED;
   }
 
+  bool drain_reply_bytes_(bool &more_available) {
+    more_available = false;
+    for (uint8_t i = 0; i < kReadCap; i++) {
+      uint8_t b;
+      if (!this->t_.read_byte(b)) return true;
+      this->collector_.add(b);
+    }
+    uint8_t extra;
+    more_available = this->t_.read_byte(extra);
+    if (more_available) {
+      // Work cap left unread bytes; fail closed (candidate may be malformed/overlong).
+      this->collector_.add(extra);
+    }
+    return !more_available;
+  }
+
+  bool drain_startup_bytes_(bool &found) {
+    found = false;
+    for (uint8_t i = 0; i < kReadCap; i++) {
+      uint8_t b;
+      if (!this->t_.read_byte(b)) return true;
+      this->startup_.add(b);
+      if (this->startup_.found()) {
+        found = true;
+        return true;
+      }
+    }
+    uint8_t extra;
+    if (this->t_.read_byte(extra)) {
+      // Cap left unread bytes in startup phase; fail closed.
+      return false;
+    }
+    return true;
+  }
+
   void step_staging_(uint64_t now, bool first) {
     UploadResult out;
     if (first) {
@@ -137,7 +174,8 @@ template <typename Transport> class HardenedUploadSession {
       }
     }
     if (first) {
-      if (out.total < 4096 || out.length == 0 || out.length > out.total || out.etag.empty()) {
+      if (out.total < 4096 || out.length == 0 || out.length > out.total || out.etag.empty() ||
+          out.data.size() < out.length) {
         this->fail_(false);
         return;
       }
@@ -152,7 +190,7 @@ template <typename Transport> class HardenedUploadSession {
       // pinned follow-up: total/etag must match, range must match what we asked for
       if (out.total != this->total_ || out.etag != this->etag_ || out.length != this->sent_len_ ||
           this->sent_offset_ >= this->total_ || this->sent_len_ == 0 ||
-          this->sent_len_ > this->total_ - this->sent_offset_) {
+          this->sent_len_ > this->total_ - this->sent_offset_ || out.data.size() < out.length) {
         this->fail_(this->display_started_);
         return;
       }
@@ -166,6 +204,10 @@ template <typename Transport> class HardenedUploadSession {
       this->sent_offset_ = 0;
       this->sent_len_ = out.length;
     }
+    if (out.data.size() < this->sent_len_) {
+      this->fail_(this->display_started_);
+      return;
+    }
     if (!this->t_.display_send(this->sent_offset_, out.data.data(), out.length)) {
       this->fail_(this->display_started_);
       return;
@@ -177,10 +219,21 @@ template <typename Transport> class HardenedUploadSession {
   }
 
   void step_sending_() {
-    if (!this->t_.reply_ready()) return;
-    uint8_t b;
-    while (this->t_.read_byte(b)) {
-      this->collector_.add(b);
+    bool more_available = false;
+    const bool drained = this->drain_reply_bytes_(more_available);
+    if (!drained) {
+      // Cap left unread bytes; malformed/overlong candidate.
+      this->fail_(true);
+      return;
+    }
+    if (!this->t_.reply_complete()) {
+      return;  // collect fragments while window is open
+    }
+    // True boundary: drain any remaining bytes available now, then classify.
+    // (drain_reply_bytes_ already drained up to cap; if more were available we failed above)
+    if (more_available) {
+      this->fail_(true);
+      return;
     }
     const auto reply = this->collector_.classify(this->sent_offset_, this->sent_len_, this->total_, this->max_resumes_ - this->resumes_used_);
     if (reply.status == UploadReplyStatus::INVALID) {
@@ -236,14 +289,16 @@ template <typename Transport> class HardenedUploadSession {
   }
 
   void step_startup_(uint64_t now) {
-    uint8_t b;
-    while (this->t_.read_byte(b)) {
-      this->startup_.add(b);
-      if (this->startup_.found()) {
-        this->state_ = HardenedUploadSessionState::CONFIRMED;
-        this->pending_deadline_ = UINT64_MAX;
-        return;
-      }
+    bool found = false;
+    const bool drained = this->drain_startup_bytes_(found);
+    if (!drained) {
+      this->fail_(true);
+      return;
+    }
+    if (found) {
+      this->state_ = HardenedUploadSessionState::CONFIRMED;
+      this->pending_deadline_ = UINT64_MAX;
+      return;
     }
     if (now >= this->startup_deadline_) {
       this->fail_(true);
