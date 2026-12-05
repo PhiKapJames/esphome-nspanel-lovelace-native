@@ -39,7 +39,8 @@
 #define GPIO_NUM_4 4
 #define pdMS_TO_TICKS(n) (n)
 inline void gpio_set_level(int, int) {}
-inline void vTaskDelay(int) {}
+static std::function<void(int)> host_delay_hook;
+inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
 
 #include "host_time.h"
 namespace esphome {
@@ -106,12 +107,20 @@ struct Component {
   void cancel_interval(const char *) { interval = {}; }
 };
 namespace uart {
+struct UARTComponent {
+  uint32_t baud_rate{115200};
+  uint32_t get_baud_rate() const { return baud_rate; }
+  void set_baud_rate(uint32_t b) { baud_rate = b; }
+  void load_settings() {}
+};
 struct UARTDevice {
+  UARTComponent *parent_{nullptr};
   std::deque<uint8_t> rx;
   std::vector<uint8_t> tx;
   void write_array(const uint8_t *data, size_t size) { tx.insert(tx.end(), data, data + size); }
   template<size_t N> void write_array(const std::array<uint8_t, N> &data) { write_array(data.data(), N); }
   void write_str(const char *s) { tx.insert(tx.end(), s, s + strlen(s)); }
+  void flush() {}
   size_t available() const { return rx.size(); }
   bool read_byte(uint8_t *value) {
     if (rx.empty()) return false;

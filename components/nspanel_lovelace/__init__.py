@@ -1524,6 +1524,12 @@ async def to_code(config):
     enable_tft_upload = not has_build_define(
         core.CORE.config[CONF_ESPHOME], "DISABLE_NSPANEL_TFT_UPLOAD")
 
+    if config.get(CONF_TFT_UPLOAD_HARDENED, False) and not enable_tft_upload:
+        _LOGGER.warning(
+            "'tft_upload_hardened' is set but TFT upload is disabled "
+            "(DISABLE_NSPANEL_TFT_UPLOAD); the flag has no effect"
+        )
+
     # TODO: check that upload_tft() function is not used anywhere
     if enable_tft_upload:
         # FIXME when using add_define, the code wont build because of

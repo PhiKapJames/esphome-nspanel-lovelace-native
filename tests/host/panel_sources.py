@@ -40,8 +40,23 @@ upload_start = upload.index('bool NSPanelLovelace::upload_tft(')
 upload_end = upload.index(
     '  this->is_updating_ = true;\n  // Start each attempt from the first-block probe so the retry script is deterministic',
     upload_start)
+
+def brace_slice(text, signature):
+    start = text.index(signature)
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == '{':
+            depth += 1
+        elif text[i] == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    raise ValueError('unbalanced braces for ' + signature)
+
+upload_end_fn = brace_slice(upload, 'bool NSPanelLovelace::upload_end_(')
 extracted.append('#ifdef USE_NSPANEL_TFT_UPLOAD\n' + upload[upload_start:upload_end]
-                 + '  return true;\n#endif\n}\n#endif')
+                 + '  return true;\n#endif\n}\n#endif\n'
+                 + '#ifdef HOST_EXTRACT_UPLOAD_END\n' + upload_end_fn + '\n#endif')
 # The native-weather timing bounds are file-scope constants in the component;
 # extract them verbatim so the host methods use the production values.
 constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', source, re.S)

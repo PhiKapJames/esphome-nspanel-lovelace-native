@@ -60,12 +60,10 @@ static const char *const TAG = "nspanel_lovelace_upload";
 // }
 
 int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start) {
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
   if (this->tft_size_ < 4096 || range_start >= this->tft_size_) {
     ESP_LOGE(TAG, "Invalid upload range: start=%" PRIu32 " size=%zu", range_start, this->tft_size_);
     return -1;
   }
-#endif
   uint32_t range_size = this->tft_size_ - range_start;
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
   uint32_t range_end = ((this->upload_first_chunk_sent_ || this->tft_size_ < 4096) ? this->tft_size_ : 4096) - 1;
@@ -95,22 +93,10 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
   ESP_LOGD(TAG, "Fetch content length");
   const int chunk_size = esp_http_client_fetch_headers(http_client);
   ESP_LOGD(TAG, "content_length = %d", chunk_size);
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-  const int status_code = esp_http_client_get_status_code(http_client);
-  if (status_code != 206) {
-    ESP_LOGE(TAG, "Hardened upload requires HTTP 206 Partial Content, got %d", status_code);
-    return -1;
-  }
   if (chunk_size <= 0) {
     ESP_LOGE(TAG, "Failed to get chunk's content length: %d", chunk_size);
     return -1;
   }
-#else
-  if (chunk_size <= 0) {
-    ESP_LOGE(TAG, "Failed to get chunk's content length: %d", chunk_size);
-    return -1;
-  }
-#endif
 
   // Allocate the buffer dynamically
   ExternalRAMAllocator<uint8_t> allocator(ExternalRAMAllocator<uint8_t>::ALLOW_FAILURE);
@@ -193,14 +179,12 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
           result += static_cast<uint8_t>(recv_string[j + 1]) << (8 * j);
         }
         if (result > 0) {
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
           if (result >= this->tft_size_) {
             ESP_LOGE(TAG, "Nextion requested out-of-range offset %" PRIu32, result);
             allocator.deallocate(buffer, 4096);
             buffer = nullptr;
             return -1;
           }
-#endif
           ESP_LOGI(TAG, "Nextion reported new range %" PRIu32, result);
           this->content_length_ = this->tft_size_ - result;
           range_start = result;
@@ -496,9 +480,10 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGI(TAG, "Nextion TFT upload finished, waiting for the display before rebooting");
     std::string recv_string;
     const uint32_t wait_start = millis();
+    static constexpr uint32_t kDisplayStartupWaitMs = 180000;
     static constexpr size_t kStartupWindow = 4096;
     static constexpr size_t kStartupNeedleLen = 7;  // "startup"
-    while (millis() - wait_start < 180000 && recv_string.find("startup") == std::string::npos) {
+    while (millis() - wait_start < kDisplayStartupWaitMs && recv_string.find("startup") == std::string::npos) {
       uint8_t c;
       while (this->available() && this->read_byte(&c)) {
         recv_string += static_cast<char>(c);
@@ -518,7 +503,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
       App.safe_reboot();
     } else {
       ESP_LOGE(TAG, "No display startup after upload; leaving ESP running so the display can finish writing");
-      return successful;
+      return false;
     }
   } else {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
