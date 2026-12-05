@@ -266,7 +266,6 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   this->is_updating_ = true;
   // Start each attempt from the first-block probe so the retry script is deterministic
   this->upload_first_chunk_sent_ = false;
-#endif
 
   std::string recv_res;
   if (Configuration::get_model() != nspanel_model_t::unknown) {
@@ -324,19 +323,10 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   // Define the configuration for the HTTP client
   ESP_LOGD(TAG, "Initializing HTTP client");
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-  if (url.rfind("https://", 0) != 0) {
-    ESP_LOGE(TAG, "Hardened TFT upload requires https:// URL");
-    return this->upload_end_(false);
-  }
-#endif
   esp_http_client_config_t config = {};
   config.url = url.c_str();
   // config.host = nullptr;
   config.cert_pem = nullptr;
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-  config.crt_bundle_attach = esp_crt_bundle_attach;
-#endif
   config.method = HTTP_METHOD_HEAD;
   // Under the 5 s task watchdog: a longer wait on a stalled or unreachable server reboots the ESP mid-upload
   // instead of failing the read, which the chunk loop retries
@@ -389,34 +379,6 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     ESP_LOGD(TAG, "File size check passed. Proceeding...");
   }
   this->content_length_ = this->tft_size_;
-
-#ifdef NSPANEL_TFT_UPLOAD_HARDENED
-  // Preflight: verify server supports range requests before putting display into upload mode.
-  esp_http_client_set_method(http_client, HTTP_METHOD_GET);
-  esp_http_client_set_header(http_client, "Range", "bytes=0-0");
-  err = esp_http_client_open(http_client, 0);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Hardened preflight failed to open: %s", esp_err_to_name(err));
-    esp_http_client_close(http_client);
-    esp_http_client_cleanup(http_client);
-    return this->upload_end_(false);
-  }
-  const int preflight_len = esp_http_client_fetch_headers(http_client);
-  const int preflight_status = esp_http_client_get_status_code(http_client);
-  if (preflight_status != 206 || preflight_len < 0) {
-    ESP_LOGE(TAG, "Hardened preflight expected HTTP 206 with range support, got %d len %d",
-             preflight_status, preflight_len);
-    esp_http_client_close(http_client);
-    esp_http_client_cleanup(http_client);
-    return this->upload_end_(false);
-  }
-  // Drain the single-byte probe body.
-  uint8_t probe_byte = 0;
-  esp_http_client_read(http_client, reinterpret_cast<char *>(&probe_byte), 1);
-  esp_http_client_close(http_client);
-  esp_http_client_delete_header(http_client, "Range");
-  ESP_LOGD(TAG, "Hardened preflight OK");
-#endif
 
   // The Nextion will ignore the upload command if it is sleeping
   ESP_LOGD(TAG, "Wake-up Nextion");
@@ -516,7 +478,7 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   esp_http_client_cleanup(http_client);
   ESP_LOGD(TAG, "Connection closed");
   return this->upload_end_(true);
-#endif
+#endif  // NSPANEL_TFT_UPLOAD_HARDENED
 }
 
 bool NSPanelLovelace::upload_end_(bool successful) {
@@ -534,11 +496,17 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGI(TAG, "Nextion TFT upload finished, waiting for the display before rebooting");
     std::string recv_string;
     const uint32_t wait_start = millis();
+    static constexpr size_t kStartupWindow = 4096;
+    static constexpr size_t kStartupNeedleLen = 7;  // "startup"
     while (millis() - wait_start < 180000 && recv_string.find("startup") == std::string::npos) {
       uint8_t c;
       while (this->available() && this->read_byte(&c)) {
         recv_string += static_cast<char>(c);
-        if (recv_string.size() > 4096) break;  // bound DRAM on a noisy line; we only need "startup"
+        if (recv_string.size() > kStartupWindow) {
+          // Keep a rolling tail; preserve overlap so "startup" cannot straddle the trim point.
+          const size_t keep = kStartupWindow - (kStartupNeedleLen - 1);
+          recv_string.erase(0, recv_string.size() - keep);
+        }
       }
       vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
       App.feed_wdt();

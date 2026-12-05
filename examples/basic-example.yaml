@@ -67,14 +67,16 @@ script:
     parameters:
       url: string
     then:
+      # Power-cycle once before the first attempt so a blank / interrupted screen recovers.
+      # Do not power-cycle between retries: a display still writing after an unconfirmed
+      # startup timeout must not be cut off.
+      - switch.turn_off: screen_power
+      - delay: 1s
+      - switch.turn_on: screen_power
+      - delay: 2s
       - repeat:
           count: 3
           then:
-            # Power-cycle the display so a blank / interrupted screen recovers before each attempt
-            - switch.turn_off: screen_power
-            - delay: 1s
-            - switch.turn_on: screen_power
-            - delay: 2s
             # a successful upload reboots the device, so this only continues on failure
             - lambda: |-
                 if (!id(nspanel).upload_tft(url))
