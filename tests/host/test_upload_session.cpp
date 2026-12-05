@@ -36,6 +36,8 @@ struct FakeTransport {
   int abort_calls{0};
   // reply/startup byte stream
   bool reply_window_complete{false};
+  bool startup_window_ok{true};
+  int begin_startup_window_calls{0};
   std::deque<uint8_t> bytes;
   int read_calls{0};
 
@@ -67,6 +69,7 @@ struct FakeTransport {
   }
   void display_abort() { ++abort_calls; }
   bool reply_complete() const { return reply_window_complete; }
+  bool begin_startup_window() { ++begin_startup_window_calls; return startup_window_ok; }
   bool read_byte(uint8_t &b) {
     ++read_calls;
     if (bytes.empty()) return false;

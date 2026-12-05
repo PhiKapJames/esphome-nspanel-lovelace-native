@@ -13,13 +13,13 @@ namespace nspanel_lovelace {
 // Bounded UART display transport for the hardened TFT upload session.
 // Uart seam (exact production connector shape, host-fakeable):
 //   uint64_t now_ms() const;
-//   bool available();
 //   bool read_byte(uint8_t &b);
 //   void write_array(const uint8_t *data, size_t len);
 //   void write_str(const char *str);
 //   void flush();
 //   uint32_t get_baud_rate() const;
 //   void set_baud_rate(uint32_t baud);  // applies baud and load_settings()
+//   bool reply_boundary_closed() const;  // explicit frame boundary (evidence-backed by real wiring)
 // No blocking waits, no reboot/reset, no UART mutation before display_begin().
 template<typename Uart>
 class HardenedUploadUartTransport {
@@ -33,7 +33,6 @@ class HardenedUploadUartTransport {
     const uint64_t now = this->uart_.now_ms();
 
     if (this->state_ == State::IDLE) {
-      // Handshake is started only after the session staged a validated block.
       if (this->handshake_timeout_ms_ == 0) {
         this->state_ = State::FAILED;
         return DisplayBeginStatus::FAILED;
@@ -52,12 +51,11 @@ class HardenedUploadUartTransport {
       }
       if (this->uart_.get_baud_rate() != this->update_baud_rate_) {
         this->uart_.flush();
-        this->baud_switch_at_ = now + 50;  // matches production 50ms settle
+        this->baud_switch_at_ = now + 50;
         this->state_ = State::WAIT_BAUD_SWITCH;
         return DisplayBeginStatus::PENDING;
       }
       this->state_ = State::WAIT_ACK;
-      // fall through to poll ACK without blocking
     }
 
     if (this->state_ == State::WAIT_BAUD_SWITCH) {
@@ -80,7 +78,11 @@ class HardenedUploadUartTransport {
         return DisplayBeginStatus::FAILED;
       }
       this->drain_handshake_rx_();
-      if (this->ack_seen_) {
+      if (this->handshake_invalid_) {
+        this->state_ = State::FAILED;
+        return DisplayBeginStatus::FAILED;
+      }
+      if (this->ack_seen_ && this->uart_.reply_boundary_closed()) {
         this->state_ = State::READY;
         this->reset_rx_();
         return DisplayBeginStatus::READY;
@@ -98,47 +100,74 @@ class HardenedUploadUartTransport {
 
   bool display_send(uint32_t /*offset*/, const uint8_t *data, uint32_t len) {
     if (this->state_ != State::READY || data == nullptr || len == 0) return false;
-    // Drain optional FF terminators left by previous reply. Non-FF bytes are a
-    // boundary violation (fail closed) so a split suffix cannot poison this block.
-    if (!this->drain_reply_boundary_()) {
+    // Previous reply must be fully closed with no boundary violation.
+    if (this->rx_state_ == RxState::INVALID || this->handshake_invalid_) {
+      this->state_ = State::FAILED;
+      return false;
+    }
+    if (this->rx_state_ == RxState::PAYLOAD || this->rx_state_ == RxState::BOUNDARY) {
+      // Reply not explicitly closed yet.
       this->state_ = State::FAILED;
       return false;
     }
     this->reset_rx_();
+    this->rx_state_ = RxState::PAYLOAD;
     this->uart_.write_array(data, len);
     return true;
   }
 
   void display_abort() {
-    // Bounded local abort only. No reboot/reset as confirmation substitute.
     this->state_ = State::FAILED;
-    this->reply_complete_ = false;
-    this->boundary_invalid_ = false;
+    this->rx_state_ = RxState::INVALID;
   }
 
-  bool reply_complete() const { return this->reply_complete_; }
+  bool reply_complete() const {
+    if (this->rx_state_ == RxState::DONE) return true;
+    if (this->rx_state_ == RxState::BOUNDARY) return this->uart_.reply_boundary_closed();
+    return false;
+  }
 
-  // Nonblocking read: returns fixed opcode payload bytes to the session collector.
-  // Payload length is determined by opcode (0x05=1, 0x08=5). All payload bytes are
-  // preserved as-is (including 0xFF). After payload completion, optional trailing
-  // FF terminators are not consumed here (left for bounded drain before next send);
-  // reply_complete() is signaled at payload length. Reads are bounded to one UART
-  // byte per call.
+  // Nonblocking read: returns fixed opcode payload bytes only.
+  // Payload length is opcode-defined (0x05=1, 0x08=5). All payload bytes are
+  // preserved (including 0xFF). After payload, boundary bytes are validated
+  // (only optional FF terminators, bounded) and never delivered as payload or
+  // as startup. Non-FF/excess boundary bytes fail closed. UART empty is not
+  // treated as frame end; explicit seam boundary closes the reply.
   bool read_byte(uint8_t &b) {
-    if (this->reply_complete_ || this->boundary_invalid_) return false;
+    if (this->rx_state_ == RxState::INVALID || this->rx_state_ == RxState::DONE) return false;
+    if (this->rx_state_ == RxState::STARTUP) return this->uart_.read_byte(b);
+
+    if (this->rx_state_ == RxState::BOUNDARY) {
+      if (this->uart_.reply_boundary_closed()) {
+        this->rx_state_ = RxState::DONE;
+        return false;
+      }
+      uint8_t raw;
+      if (!this->uart_.read_byte(raw)) {
+        if (this->uart_.reply_boundary_closed()) this->rx_state_ = RxState::DONE;
+        return false;
+      }
+      if (raw == 0xFF && this->terminator_ff_ < 3) {
+        this->terminator_ff_++;
+        if (this->uart_.reply_boundary_closed()) this->rx_state_ = RxState::DONE;
+        return false;  // consumed terminator, not payload
+      }
+      // Unexpected non-FF or excess terminator: fail closed (not silently discarded).
+      this->rx_state_ = RxState::INVALID;
+      return false;
+    }
+
+    if (this->rx_state_ != RxState::PAYLOAD) return false;
     uint8_t raw;
     if (!this->uart_.read_byte(raw)) return false;
 
     if (this->payload_expected_ == 0) {
       this->payload_first_ = raw;
       this->payload_len_ = 1;
-      if (raw == 0x05) {
-        this->payload_expected_ = 1;
-      } else if (raw == 0x08) {
-        this->payload_expected_ = 5;
-      } else {
-        this->boundary_invalid_ = true;
-        this->reply_complete_ = true;
+      if (raw == 0x05) this->payload_expected_ = 1;
+      else if (raw == 0x08) this->payload_expected_ = 5;
+      else {
+        this->rx_state_ = RxState::INVALID;
         b = raw;
         return true;
       }
@@ -148,67 +177,66 @@ class HardenedUploadUartTransport {
 
     b = raw;
     if (this->payload_expected_ > 0 && this->payload_len_ >= this->payload_expected_) {
-      this->reply_complete_ = true;
+      this->rx_state_ = RxState::BOUNDARY;
+      if (this->uart_.reply_boundary_closed()) this->rx_state_ = RxState::DONE;
     }
     return true;
   }
 
+  // Explicitly open startup receive phase after final reply boundary is closed.
+  // Startup bytes are then delivered raw (including FF) for session startup collector.
+  bool begin_startup_window() {
+    if (this->state_ != State::READY) return false;
+    if (this->rx_state_ != RxState::DONE) return false;
+    this->rx_state_ = RxState::STARTUP;
+    return true;
+  }
+
+  // Read raw startup byte only in explicit startup phase.
+  bool read_startup_byte(uint8_t &b) {
+    if (this->rx_state_ != RxState::STARTUP) return false;
+    return this->uart_.read_byte(b);
+  }
+
  private:
   enum class State { IDLE, WAIT_BAUD_SWITCH, WAIT_ACK, READY, FAILED };
+  enum class RxState { IDLE, PAYLOAD, BOUNDARY, DONE, STARTUP, INVALID };
 
   void reset_rx_() {
     this->payload_len_ = 0;
     this->payload_expected_ = 0;
     this->payload_first_ = 0;
     this->ack_seen_ = false;
-    this->reply_complete_ = false;
-    this->boundary_invalid_ = false;
+    this->handshake_invalid_ = false;
     this->terminator_ff_ = 0;
+    this->rx_state_ = RxState::IDLE;
   }
 
   void drain_handshake_rx_() {
-    // Bounded nonblocking scan: consume only currently available bytes.
     for (uint8_t i = 0; i < 16; i++) {
       if (this->uart_.now_ms() >= this->deadline_) return;
       uint8_t b;
-      if (!this->uart_.read_byte(b)) return;
-      if (b == 0x05) {
-        this->ack_seen_ = true;
-        // Consume trailing FF terminators if immediately available (bounded).
-        for (uint8_t j = 0; j < 3; j++) {
-          uint8_t t;
-          if (!this->uart_.read_byte(t)) break;
-          if (t != 0xFF) break;  // unexpected trailing byte; stop bounded drain
-        }
+      if (!this->uart_.read_byte(b)) {
         return;
       }
-      // Ignore non-ack bytes (noise/FF padding) while waiting for explicit ack.
-    }
-  }
-
-  bool drain_reply_boundary_() {
-    // Explicit boundary: after fixed payload, allow only optional FF terminators.
-    // No non-FF suffix/startup bytes are accepted here (fail closed).
-    if (this->boundary_invalid_) return false;
-    if (!this->reply_complete_) return true;  // no previous reply to drain
-    for (uint8_t i = this->terminator_ff_; i < 3; i++) {
-      uint8_t b;
-      if (!this->uart_.read_byte(b)) {
-        this->terminator_ff_ = i;
-        return true;  // no more bytes now; boundary not violated
+      if (!this->ack_seen_) {
+        if (b == 0x05) {
+          this->ack_seen_ = true;
+          // Do not clear state or declare READY here; boundary still explicit.
+          if (this->uart_.reply_boundary_closed()) return;
+        }
+        // ignore non-ack noise while waiting
+        continue;
       }
-      if (b != 0xFF) {
-        this->boundary_invalid_ = true;
-        return false;
+      // ACK seen: only optional FF terminators allowed before boundary close.
+      if (b == 0xFF && this->terminator_ff_ < 3) {
+        this->terminator_ff_++;
+        if (this->uart_.reply_boundary_closed()) return;
+        continue;
       }
-      this->terminator_ff_ = static_cast<uint8_t>(i + 1);
+      this->handshake_invalid_ = true;
+      return;
     }
-    uint8_t extra;
-    if (this->uart_.read_byte(extra)) {
-      this->boundary_invalid_ = true;
-      return false;
-    }
-    return true;
   }
 
   Uart &uart_;
@@ -222,9 +250,9 @@ class HardenedUploadUartTransport {
   uint8_t payload_expected_{0};
   uint8_t payload_first_{0};
   bool ack_seen_{false};
-  bool reply_complete_{false};
-  bool boundary_invalid_{false};
+  bool handshake_invalid_{false};
   uint8_t terminator_ff_{0};
+  RxState rx_state_{RxState::IDLE};
 };
 
 }  // namespace nspanel_lovelace

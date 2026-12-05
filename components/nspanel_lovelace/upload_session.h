@@ -281,6 +281,10 @@ template <typename Transport> class HardenedUploadSession {
     }
     if (reply.offset == this->total_) {
       // final advance: only now wait for startup confirmation
+      if (!this->t_.begin_startup_window()) {
+        this->fail_(true);
+        return;
+      }
       this->startup_ = UploadStartupCollector{};
       this->startup_deadline_ = this->t_.now_ms() + this->startup_deadline_ms_;
       this->pending_deadline_ = this->startup_deadline_;
