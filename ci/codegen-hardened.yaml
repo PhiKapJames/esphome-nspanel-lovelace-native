@@ -1,0 +1,12 @@
+# Synthetic hardened upload compile fixture; do not flash.
+packages:
+  base: !include codegen.yaml
+
+esphome:
+  name: nspanel-codegen-hardened
+  build_path: ./build/ci-codegen-hardened
+
+nspanel_lovelace:
+  id: nspanel
+  tft_upload_hardened: true
+  screensaver: {}

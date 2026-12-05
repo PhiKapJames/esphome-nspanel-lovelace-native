@@ -19,6 +19,10 @@ The [basic example](../examples/basic-example.yaml) tries the upload up to **3 t
 
 An interrupted upload can leave the display blank until it is flashed again. Toggle the `Screen Power` switch off and on, then upload again to recover it.
 
+## Hardened upload (experimental, opt-in)
+
+`tft_upload_hardened: true` is unfinished and experimental. Do not use it to flash a display: the hardened HTTP adapter is not wired into the upload path, and its safety checks are not established end to end.
+
 ## Build variants
 
 The component can be compiled without upload support (`USE_NSPANEL_TFT_UPLOAD` disabled). CI covers that path; see [Development and CI](development.md). For the exact recipe, including the API actions that must be removed, see [Reducing firmware size](low-memory.md).

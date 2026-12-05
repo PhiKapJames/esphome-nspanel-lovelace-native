@@ -48,6 +48,10 @@ If the panel does not already report HMI firmware `52` or `53`, upload the match
 
 Start with the [basic example](examples/basic-example.yaml), then see the [advanced example](examples/advanced-example.yaml) for the currently available features. The format is loosely based on the [AppDaemon configuration](https://github.com/joBr99/nspanel-lovelace-ui/blob/v4.3.3/appdaemon/apps-simple.yaml) to ease migration, but it cannot translate exactly given the ESP32's limitations.
 
+### Selection pickers
+
+Select, input select, media source, and light effect pickers open from entity tiles on the current card. Picker snapshots protect the options submitted to the TFT; they do not add picker support to other card controls.
+
 ### PSRAM
 
 On-board PSRAM is used automatically and configured during code generation with `sdkconfig_options`, so the `psram` component is unavailable. ESP-IDF is required; Arduino cannot customise the PSRAM pins.

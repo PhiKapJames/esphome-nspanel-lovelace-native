@@ -69,6 +69,7 @@ public:
   }
   void set_attribute(ha_attr_type attr, const std::string &value);
   const std::vector<std::string> &get_effects() const { return effects_; }
+  const std::vector<std::string> &get_selection_options() const { return selection_options_; }
 
   void set_ha_service(const std::string &service,
                       const std::map<std::string, std::string> &data,
@@ -79,6 +80,7 @@ public:
 
 protected:
   std::vector<std::string> effects_;
+  std::vector<std::string> selection_options_;
   std::string entity_id_;
   const char *type_ = nullptr;
   bool type_overridden_ = false;

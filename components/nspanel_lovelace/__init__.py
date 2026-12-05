@@ -138,6 +138,8 @@ CONF_DISPLAY = "display"
 CONF_ACTIVE_BRIGHTNESS = "active_brightness"
 CONF_INACTIVE_BRIGHTNESS = "inactive_brightness"
 CONF_SCHEDULE = "schedule"
+
+CONF_TFT_UPLOAD_HARDENED = "tft_upload_hardened"
 CONF_AT = "at"
 CONF_SUN_ID = "sun_id"
 
@@ -701,6 +703,7 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_EXP_VERT_UI, default=False): cv.boolean,
         cv.Optional(CONF_MODEL, default='eu'): cv.one_of('eu', 'us-l', 'us-p'),
         cv.Optional(CONF_DEFAULT_CARD): cv.string_strict,
+        cv.Optional(CONF_TFT_UPLOAD_HARDENED): cv.boolean,
         cv.Optional(CONF_LOCALE, default={}): SCHEMA_LOCALE,
         cv.Optional(CONF_SCREENSAVER): SCHEMA_SCREENSAVER,
         cv.Optional(CONF_DISPLAY): SCHEMA_DISPLAY,
@@ -1530,10 +1533,17 @@ async def to_code(config):
         cg.add_build_flag("-DUSE_NSPANEL_TFT_UPLOAD")
 
         esp32.include_builtin_idf_component("esp_http_client")
-        esp32.add_idf_sdkconfig_option("CONFIG_ESP_TLS_INSECURE", True)
-        esp32.add_idf_sdkconfig_option(
-            "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", True
-        )
+        if config.get(CONF_TFT_UPLOAD_HARDENED, False):
+            cg.add_build_flag("-DNSPANEL_TFT_UPLOAD_HARDENED")
+            esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
+            esp32.add_idf_sdkconfig_option(
+                "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL", True
+            )
+        else:
+            esp32.add_idf_sdkconfig_option("CONFIG_ESP_TLS_INSECURE", True)
+            esp32.add_idf_sdkconfig_option(
+                "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY", True
+            )
 
     if CONF_SCREENSAVER in config:
         cg.add(nspanel.set_display_timeout(config[CONF_SLEEP_TIMEOUT]))

@@ -8,10 +8,10 @@ out = Path(sys.argv[2])
 header = (component / 'nspanel_lovelace.h').read_text()
 (out / 'host_panel.h').write_text(re.sub(r'^#include ["<](?:esphome/|driver/|esp_http_client\.h)[^\n]*\n', '', header, flags=re.M))
 source = (component / 'nspanel_lovelace.cpp').read_text()
-methods = '''NSPanelLovelace loop on_entity_attribute_update_ create_entity on_page_item_added_callback set_display_timeout process_data_ process_command_
-render_popup_page_ render_popup_page_update_ render_cover_detail_update_ render_timer_detail_update_ render_fan_detail_update_ render_light_detail_update_ render_input_select_detail_update_
+methods = '''NSPanelLovelace loop observe_picker_connection_ on_entity_attribute_update_ create_entity on_page_item_added_callback set_display_timeout process_data_ process_command_
+retry_lifecycle_screensaver_ render_popup_page_ render_popup_page_update_ render_cover_detail_update_ render_timer_detail_update_ render_fan_detail_update_ render_light_detail_update_ render_input_select_detail_update_
 try_replace_uuid_with_entity_id_ get_mode_from_index_ get_current_page_item_ process_button_press_ get_page_item_
-get_entity_ call_ha_service_ send_buffered_command_ set_display_dim set_display_active_dim set_display_inactive_dim restore_state_ save_state_'''.split()
+get_entity_ call_ha_service_ set_display_dim set_display_active_dim set_display_inactive_dim restore_state_ save_state_'''.split()
 # Native weather production paths: dispatch/timeout, reply guards, blank
 # rendering and expiry. apply_weather_forecast consumes ArduinoJson and is
 # only extracted when the caller passes 'yes' as argv[3] (the JSON-gated
@@ -23,13 +23,16 @@ methods += '''send_weather_update_command_ on_weather_state_update_ on_weather_t
  publish_weather_slots_ expire_weather_slots_ init_weather_forecast_slots'''.split()
 if len(sys.argv) > 3 and sys.argv[3] == 'yes':
     methods.append('apply_weather_forecast')
-# Keep the typed navigation overload stubbed; exercise UUID lookup and page switching.
-methods.append(r'render_page_(?=\(const std::string &)')
+# Queue tests use the actual renderers; other fixtures retain their existing stubs.
+if len(sys.argv) < 5 or sys.argv[4] != 'real-pages':
+    methods.append(r'render_page_(?=\(const std::string &)')
 # Leave the last call_ha_service_ overload (the native API boundary) to the fixture.
 start = source.rindex('\nvoid NSPanelLovelace::call_ha_service_', 0, source.index('  api::HomeassistantActionRequest resp;'))
 source = source[:start] + source[source.index('\n}', start) + 2:]
 pattern = r'^([^\n]*\bNSPanelLovelace::(?:' + '|'.join(methods) + r')\([^\n]*\n.*?^})'
 extracted = re.findall(pattern, source, re.M | re.S)
+setup = re.search(r'^void NSPanelLovelace::setup\(\) \{.*?^}', source, re.M | re.S)
+extracted.append('#ifdef HOST_REAL_SETUP\n' + setup.group(0) + '\n#endif')
 # Exercise actual TFT admission, but stop before hardware/network transfer.
 upload = (component / 'nspanel_lovelace_upload_idf.cpp').read_text()
 upload_start = upload.index('bool NSPanelLovelace::upload_tft(')
@@ -42,6 +45,21 @@ constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', sourc
 if constants:
     extracted.insert(0, constants.group(1))
 (out / 'host_panel.inc').write_text('\n\n'.join(extracted))
+page_pattern = r'^([^\n]*\bNSPanelLovelace::(?:render_page_|render_page_batch_|render_current_page_|render_item_update_)\([^\n]*\n.*?^})'
+page_methods = re.findall(page_pattern, source, re.M | re.S)
+popup_pattern = r'^([^\n]*\bNSPanelLovelace::(?:render_popup_notify_page_|render_climate_detail_update_)\([^\n]*\n.*?^})'
+page_methods += re.findall(popup_pattern, source, re.M | re.S)
+(out / 'host_pages.inc').write_text('\n\n'.join(page_methods))
+queue = re.search(r'void NSPanelLovelace::process_display_command_queue_\(\).*?^}', source, re.M | re.S)
+buffered = re.search(r'bool NSPanelLovelace::send_buffered_command_\(.*?^}', source, re.M | re.S)
+send = re.search(r'bool NSPanelLovelace::send_display_command\(.*?^}', source, re.M | re.S)
+notify = re.search(r'void NSPanelLovelace::notify_on_screensaver\(.*?^}', source, re.M | re.S)
+dismiss = re.search(r'void NSPanelLovelace::dismiss_screensaver_notification_\(.*?^}', source, re.M | re.S)
+batch = re.search(r'bool NSPanelLovelace::admit_display_batch_\(.*?^}', source, re.M | re.S)
+retire = re.search(r'void NSPanelLovelace::retire_sleep_commands_\(.*?^}', source, re.M | re.S)
+(out / 'host_queue.inc').write_text(queue.group(0) + '\n' + buffered.group(0) + '\n' + retire.group(0) + '\n' + batch.group(0) + '\n' + send.group(0) + '\n' + notify.group(0) + '\n' + dismiss.group(0))
+clock = re.findall(r'^void NSPanelLovelace::(?:update_datetime|setup_time_|check_time_)\([^\n]*\n.*?^}', source, re.M | re.S)
+(out / 'host_clock.inc').write_text('\n'.join(clock))
 
 # Extract the production daily-forecast slot logic verbatim so the host test
 # compiles the same code the firmware uses, not a copied parser.

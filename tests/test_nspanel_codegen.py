@@ -237,6 +237,27 @@ def test_codegen_tft_upload_build_flag(tmp_path: Path) -> None:
     assert "-DUSE_NSPANEL_TFT_UPLOAD" in cmake
 
 
+def test_codegen_tft_hardened_modes(tmp_path: Path) -> None:
+    """Omitted and false keep legacy flags; true enables the hardened build."""
+    sources = []
+    for option in ("", "false", "true"):
+        body = (f"  tft_upload_hardened: {option}\n" if option else "") + _TRANSLATION_CARD
+        src = generate_synthetic(tmp_path, body, "tft-mode")
+        build = _build_dir(tmp_path, "tft-mode")
+        cmake = (build / "CMakeLists.txt").read_text()
+        sdk = (build / "sdkconfig.tft-mode").read_text()
+        assert ("-DNSPANEL_TFT_UPLOAD_HARDENED" in cmake) == (option == "true")
+        assert ("CONFIG_ESP_TLS_INSECURE=y" in sdk) == (option != "true")
+        assert ("CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y" in sdk) == (option != "true")
+        assert ("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y" in sdk) == (option == "true")
+        sources.append(src)
+    assert "tft_upload_hardened:" not in sources[0]
+    assert "tft_upload_hardened: false" in sources[1]
+    assert "tft_upload_hardened: true" in sources[2]
+    assert sources[0] == sources[1].replace("  //   tft_upload_hardened: false\n", "")
+    assert sources[0] == sources[2].replace("  //   tft_upload_hardened: true\n", "")
+
+
 def test_codegen_weather_icon_color(tmp_path: Path) -> None:
     """Screensaver weather icon_color accepts "#RRGGBB" and [r,g,b]; codegen
     applies it to all five weather items. Runtime recolour protection needs a panel."""

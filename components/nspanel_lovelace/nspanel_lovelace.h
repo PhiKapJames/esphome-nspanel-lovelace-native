@@ -12,7 +12,7 @@
 #include <memory>
 #include <map>
 #include <optional>
-#include <queue>
+#include <deque>
 #include <stdint.h>
 #include <utility>
 #include <vector>
@@ -273,7 +273,7 @@ public:
   void notify_on_screensaver(const std::string &heading,
       const std::string &message, uint32_t timeout_ms = 0);
 
-  void send_display_command(const std::string &command);
+  bool send_display_command(const std::string &command);
   /**
    * Softreset the Nextion
    */
@@ -326,8 +326,11 @@ protected:
   bool process_data_();
   const std::string *try_replace_uuid_with_entity_id_(const std::string &internal_id);
   void process_command_(const std::string &message);
-  void send_buffered_command_();
+  bool send_buffered_command_(bool optional = false, bool sleep_owned = false, bool dim_owned = false, bool unlock_clear = false, bool light_refresh = false);
+  void retire_sleep_commands_(bool preserve_pending_direct = false);
+  bool admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear = false);
   void process_display_command_queue_();
+  bool observe_picker_connection_();
   void process_button_press_(const std::string &entity_id,
     const std::string &button_type,
     const std::string &value = "", bool called_from_timeout = false);
@@ -339,19 +342,22 @@ protected:
   void render_page_(const std::string &uuid);
   void render_page_(render_page_option d);
   void render_current_page_();
+  bool render_page_batch_(Page *page, bool preserve_timeout = false);
+  void dismiss_screensaver_notification_();
+  void retry_lifecycle_screensaver_();
   void render_item_update_();
-  void render_item_update_(Page *page);
+  void render_item_update_(Page *page, bool optional = true);
   void render_popup_notify_page_(const std::string &internal_id,
     const std::string &heading, const std::string &message, uint16_t timeout = 0U,
     const std::string &btn1_text = "", const std::string &btn2_text = "");
   void render_popup_page_(const std::string &detail, const std::string &internal_id);
   bool render_popup_page_update_(StatefulPageItem *entity, bool opening = false, bool input_select = false);
   void render_light_detail_update_(StatefulPageItem *entity);
-  bool render_timer_detail_update_(StatefulPageItem *item);
+  bool render_timer_detail_update_(StatefulPageItem *item, bool fallback = true);
   void render_cover_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(StatefulPageItem *item);
   void render_climate_detail_update_(Entity *entity, const std::string &uuid = "");
-  void render_input_select_detail_update_(StatefulPageItem *item);
+  void render_input_select_detail_update_(StatefulPageItem *item, bool opening);
   void render_fan_detail_update_(StatefulPageItem *item);
 
 #ifdef USE_TIME
@@ -361,8 +367,10 @@ protected:
   optional<time::RealTimeClock *> time_id_{};
   std::string date_format_ = "%A, %d. %B %Y";
   std::string time_format_ = "%H:%M";
-  uint8_t now_minute_, now_hour_;
-  bool time_configured_;
+  uint8_t date_hour_{255}, now_hour_{255}, now_minute_{255};
+  bool date_pending_{false}, time_pending_{false};
+  std::string pending_date_format_, pending_time_format_;
+  bool time_configured_{false};
 #endif
   
   bool double_tap_to_unlock_ = false;
@@ -428,16 +436,46 @@ protected:
   std::string weather_entity_id_;
   std::string language_;
 
-  std::queue<std::string> command_queue_;
+  struct DisplayCommand {
+    std::string payload;
+    bool optional;
+    bool sleep_owned = false;
+    bool dim_owned = false;
+    bool unlock_clear = false;
+    bool popup_transition = false;
+    Entity *picker_entity = nullptr;
+    Page *picker_page = nullptr;
+    std::string picker_uuid{};
+    std::vector<std::string> picker_options;
+    bool picker_stale = false;
+    bool picker_refresh = false;
+    bool picker_timeout = false;
+    bool light_refresh = false;
+    uint32_t timeout_generation = 0;
+    uint32_t lifecycle_generation = 0;
+  };
+  bool dim_pending_{false};
+  bool unlock_clear_pending_{false};
+  bool light_refresh_pending_{false};
+  uint32_t light_refresh_checked_revision_{0};
+  std::deque<DisplayCommand> command_queue_;
   unsigned long command_last_sent_ = 0;
 
+  uint32_t timeout_generation_{0};
   // Non-zero while an idle period longer than the TFT's 65 s limit is timed here.
   uint32_t esp_sleep_timeout_ms_{0};
   uint32_t esp_sleep_start_ms_{0};
   // True after handing sleep to the TFT's one-second timer, before sleepReached.
+  bool esp_sleep_cancel_pending_ = false;
   bool esp_sleep_handoff_pending_{false};
+  bool direct_timeout_pending_{false};
+  uint16_t direct_timeout_value_{0};
 
   bool button_press_timeout_set_ = false;
+  bool button_press_ha_ = false;
+  uint32_t button_press_connection_generation_ = 0;
+  uint32_t legacy_indexed_generation_ = 0;
+  Entity *pending_effect_entity_ = nullptr;
   std::string button_press_uuid_;
   std::string button_press_type_;
   std::string button_press_value_;
@@ -445,7 +483,27 @@ protected:
   PageManager page_mgr_;
   std::string popup_page_current_uuid_;
   bool popup_is_input_select_ = false;
+  bool effect_picker_invalid_ = false;
+  std::vector<Entity *> fresh_picker_lists_;
+  bool picker_connection_lost_ = false;
+  Entity *submitted_picker_entity_ = nullptr;
+  Page *submitted_picker_page_ = nullptr;
+  uint32_t submitted_picker_timeout_generation_ = 0;
+  Page *picker_restore_pending_ = nullptr;
+  uint32_t picker_restore_checked_revision_ = 0;
+  uint32_t picker_restore_timeout_generation_ = 0;
+  std::string submitted_picker_uuid_;
+  std::vector<std::string> submitted_picker_options_;
+  bool submitted_picker_invalid_ = false;
+  bool submitted_popup_known_ = false;
   bool force_current_page_update_ = false;
+  uint32_t screensaver_notification_generation_ = 0;
+  bool screensaver_dismissal_due_ = false;
+  bool lifecycle_screensaver_due_ = false;
+  uint32_t lifecycle_screensaver_generation_ = 0;
+  uint32_t lifecycle_screensaver_checked_revision_ = 0;
+  uint32_t display_queue_revision_ = 0;
+  uint32_t screensaver_dismissal_checked_revision_ = 0;
   bool global_vertical_ui_{false};
   std::vector<std::shared_ptr<Entity>> entities_;
   std::vector<std::shared_ptr<StatefulPageItem>> stateful_page_items_;
