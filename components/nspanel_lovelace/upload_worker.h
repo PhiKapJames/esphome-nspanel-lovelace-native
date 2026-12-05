@@ -78,7 +78,7 @@ template <typename Hooks> class UploadWorker {
     const uint64_t now = Hooks::now();
     if ((slot_ == Slot::REQUESTED || slot_ == Slot::RESULT) && expired_(now)) clear_slot_();
     SubmitStatus status = SubmitStatus::REJECTED;
-    if (slot_ == Slot::IDLE && valid_(req)) {
+    if (slot_ == Slot::IDLE && valid_(req) && req.timeout <= UINT64_MAX - now) {
       request_ = req;
       deadline_ = now + request_.timeout;
       slot_ = Slot::REQUESTED;

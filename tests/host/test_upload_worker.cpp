@@ -215,7 +215,8 @@ int main() {
   assert(o.try_submit(big_range) == SubmitStatus::REJECTED);
   UploadRequest zero_timeout = make_req(0);
   assert(o.try_submit(zero_timeout) == SubmitStatus::REJECTED);
-  assert(o.try_submit(make_req(10)) == SubmitStatus::ACCEPTED);  // slot still free after rejections
+  assert(o.try_submit(make_req(UINT64_MAX)) == SubmitStatus::REJECTED);  // deadline would overflow
+  assert(o.try_submit(make_req(UINT64_MAX - g.clock)) == SubmitStatus::ACCEPTED);  // maximum deadline
 
   puts("ok    upload worker handoff");
 }
