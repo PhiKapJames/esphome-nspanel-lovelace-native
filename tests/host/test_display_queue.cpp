@@ -82,6 +82,40 @@ int main() {
     check(p.tx == wire && p.queued() == 0, mode == 0 ? "raw page transition after eviction sends exact wire without stale detail" : mode == 3 ? "raw page transition retires queued light detail" : mode == 1 ? "raw detail preserves retried light detail exact wire" : "rejected raw page transition preserves retried light detail exact wire");
     host_millis = saved_millis;
   }
+  for (int mode = 0; mode < 3; ++mode) {
+    const auto saved_millis = host_millis;
+    QueuePanel p;
+    auto light = p.create_entity("light.raw_debounce");
+    light->set_state("on");
+    light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+    light->set_attribute(ha_attr_type::color_mode, "color_temp");
+    light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+    light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+    light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
+    p.event("event,pageOpenDetail,popupLight,uuid.lamp");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    const int count = mode == 2 ? 32 : 0;
+    for (int i = 0; i < count; ++i) p.send_display_command("debounce" + std::to_string(i));
+    p.on_entity_attribute_update_("light.raw_debounce", "color_temp_kelvin", "invalid");
+    auto callback = p.timeouts.extract("light.raw_debounce");
+    check(!callback.empty(), "light update schedules actual debounce callback");
+    if (!callback.empty()) callback.mapped()();
+    check(p.force(), "light debounce marks popup update before raw command");
+    const std::string raw = mode == 1 ? "entityUpdateDetail~other" : "pageType~cardGrid";
+    check(p.send_display_command(raw) == (mode != 2), "debounced raw command admission matches capacity");
+    check(p.force() == (mode != 0), "only admitted raw page retires debounced popup update");
+    bool bounded = true;
+    for (int i = 0; i < 40; ++i) { host_millis += 100; p.loop(); bounded &= p.queued() <= 32; }
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (int i = 0; i < count; ++i) { auto f = Panel::encode("debounce" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (mode != 2) { auto f = Panel::encode(raw); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (mode != 0) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), f.begin(), f.end()); }
+    check(bounded && p.tx == wire && p.queued() == 0, mode == 0 ? "raw page suppresses debounced old-card exact wire" : mode == 1 ? "raw detail preserves debounced popup exact wire" : "rejected raw page preserves debounced popup exact wire");
+    host_millis = saved_millis;
+  }
   for (bool evict : {false, true}) {
     const auto saved_millis = host_millis;
     QueuePanel p;

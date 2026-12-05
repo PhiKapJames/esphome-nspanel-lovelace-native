@@ -1760,8 +1760,10 @@ bool NSPanelLovelace::send_display_command(const std::string &command) {
         [](const DisplayCommand &frame) { return frame.light_refresh; }), this->command_queue_.end());
     if (size != this->command_queue_.size()) ++this->display_queue_revision_;
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
-    if (!this->popup_is_input_select_ && item != nullptr && item->is_type(entity_type::light))
+    if (!this->popup_is_input_select_ && item != nullptr && item->is_type(entity_type::light)) {
       this->popup_page_current_uuid_.clear();
+      this->force_current_page_update_ = false;
+    }
   }
   return admitted;
 }
