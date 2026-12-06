@@ -232,6 +232,94 @@ static void test_expand_unpadded_hour() {
   check(format == "%%-I %E%-I %%-I %I 9", "expand_unpadded_hour: escaped and padded formats preserved");
 }
 
+static void test_translate_date_name_pair() {
+  std::string s = "Monday Mon";
+  translate_date_name_pair(s, "Monday", "Montag", "Mon", "Mo");
+  check(s == "Montag Mo",
+        "translate_date_name_pair: mixed long then short translates both names");
+
+  s = "Mon Monday";
+  translate_date_name_pair(s, "Monday", "Montag", "Mon", "Mo");
+  check(s == "Mo Montag",
+        "translate_date_name_pair: mixed short then long translates both names");
+
+  s = "January Jan";
+  translate_date_name_pair(s, "January", "Janvier", "Jan", "Janv.");
+  check(s == "Janvier Janv.",
+        "translate_date_name_pair: mixed month names translate both forms");
+
+  s = "May May";
+  translate_date_name_pair(s, "May", "Mai", "May", "Mai");
+  check(s == "Mai Mai",
+        "translate_date_name_pair: May has no distinct short name");
+
+  s = "Monday";
+  translate_date_name_pair(s, "Monday", "Montag", "Mon", "Mo");
+  check(s == "Montag",
+        "translate_date_name_pair: short pass cannot corrupt translated long name");
+
+  s = "Mon";
+  translate_date_name_pair(s, "Monday", "Montag", "Mon", "Mo");
+  check(s == "Mo", "translate_date_name_pair: short-only format still works");
+}
+
+static void test_redact_incoming_pin() {
+  // The generic "TFT CMD IN" trace must not print an entered PIN. The alarm
+  // numpad (arm_*/disarm) and the cardUnlock card both send the typed digits as
+  // the last field of a buttonPress2, so those are the only messages redacted.
+  check(redact_incoming_pin("event,buttonPress2,navigate.x,cardUnlock-unlock,1234") ==
+            "event,buttonPress2,navigate.x,cardUnlock-unlock,[redacted]",
+        "redact: cardUnlock PIN replaced");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,disarm,4321") ==
+            "event,buttonPress2,alarm.x,disarm,[redacted]",
+        "redact: disarm code replaced");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,arm_home,8") ==
+            "event,buttonPress2,alarm.x,arm_home,[redacted]",
+        "redact: single-digit arm code replaced");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,arm_away,0123") ==
+            "event,buttonPress2,alarm.x,arm_away,[redacted]",
+        "redact: leading-zero code replaced");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,arm_night,9") ==
+            "event,buttonPress2,alarm.x,arm_night,[redacted]",
+        "redact: arm_night code replaced");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,arm_vacation,9") ==
+            "event,buttonPress2,alarm.x,arm_vacation,[redacted]",
+        "redact: arm_vacation code replaced");
+
+  // An empty code has nothing to hide; leaving the message byte-identical keeps
+  // the trace honest for the no-code arm path.
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,disarm,") ==
+            "event,buttonPress2,alarm.x,disarm,",
+        "redact: empty code left unchanged");
+
+  // Non-code presses and non-button events are logged verbatim.
+  check(redact_incoming_pin("event,buttonPress2,light.x,toggle,turn_on") ==
+            "event,buttonPress2,light.x,toggle,turn_on",
+        "redact: ordinary press left unchanged");
+  check(redact_incoming_pin("event,buttonPress2,media.x,media_action,next") ==
+            "event,buttonPress2,media.x,media_action,next",
+        "redact: media action left unchanged");
+  check(redact_incoming_pin("event,pageOpenDetail,light.x,bulb") ==
+            "event,pageOpenDetail,light.x,bulb",
+        "redact: pageOpenDetail left unchanged");
+
+  // Malformed/short frames must not read past the end or shift fields.
+  check(redact_incoming_pin("") == "", "redact: empty message");
+  check(redact_incoming_pin("event") == "event", "redact: single token");
+  check(redact_incoming_pin("event,buttonPress2,alarm.x,disarm") ==
+            "event,buttonPress2,alarm.x,disarm",
+        "redact: buttonPress2 with no value field left unchanged");
+
+  // Shape guard: only the buttonPress2 event shape carries typed codes, so a
+  // code-bearing word in some other record's field must not be redacted.
+  check(redact_incoming_pin("internal,alarm.x,disarm,9999") ==
+            "internal,alarm.x,disarm,9999",
+        "redact: non-buttonPress2 record with a disarm field left unchanged");
+  check(redact_incoming_pin("event,pageOpenDetail,navigate.vault,cardUnlock-unlock,1234") ==
+            "event,pageOpenDetail,navigate.vault,cardUnlock-unlock,1234",
+        "redact: non-buttonPress2 event with an unlock field left unchanged");
+}
+
 int main() {
   test_split_str();
   test_str_to_number();
