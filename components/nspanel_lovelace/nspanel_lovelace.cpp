@@ -45,6 +45,7 @@ static constexpr char WEATHER_STALL_RESTART_TIMER[] = "nspanel_forecast_restart"
 
 NSPanelLovelace::NSPanelLovelace() {
   command_buffer_.reserve(1024);
+  ha_subscription_count = 0;
 }
 
 bool NSPanelLovelace::restore_state_() {
@@ -67,6 +68,11 @@ bool NSPanelLovelace::save_state_() {
 }
 
 void NSPanelLovelace::setup() {
+  ha_subscription_count = 0;
+#ifndef HOST_REAL_SETUP
+  this->heap_before_setup_ = esp_get_free_heap_size();
+  this->psram_free_before_setup_ = psram_available() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+#endif
 #ifdef USE_NSPANEL_TFT_UPLOAD
   // Member is only declared when the uploader is compiled in.
   this->default_baud_rate_ = this->parent_->get_baud_rate();
@@ -91,12 +97,12 @@ void NSPanelLovelace::setup() {
   // todo: create entity for weather instead, so others can subscribe
   if (!this->weather_entity_id_.empty()) {
     // state provides the information for the icon
-    this->subscribe_homeassistant_state(
+    this->subscribe_homeassistant_state_counted(
         &NSPanelLovelace::on_weather_state_update_, this->weather_entity_id_);
-    this->subscribe_homeassistant_state(
+    this->subscribe_homeassistant_state_counted(
         &NSPanelLovelace::on_weather_temperature_update_,
         this->weather_entity_id_, to_string(ha_attr_type::temperature));
-    this->subscribe_homeassistant_state(
+    this->subscribe_homeassistant_state_counted(
         &NSPanelLovelace::on_weather_temperature_unit_update_,
         this->weather_entity_id_, to_string(ha_attr_type::temperature_unit));
   }
@@ -300,12 +306,16 @@ void NSPanelLovelace::setup() {
     }
 
     if (add_state_subscription) {
-      this->subscribe_homeassistant_state(
+      this->subscribe_homeassistant_state_counted(
         &NSPanelLovelace::on_entity_state_update_,
         entity_id);
     }
   }
 
+#ifndef HOST_REAL_SETUP
+  this->heap_after_setup_ = esp_get_free_heap_size();
+  this->psram_free_after_setup_ = psram_available() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+#endif
   this->set_timeout(1000, [this]() {
     // The display isn't reset when ESP is reset (on ota update etc.)
     // so we need to simulate the display 'startup' instead
@@ -1554,6 +1564,13 @@ void NSPanelLovelace::dump_config() {
   ESP_LOGCONFIG(TAG, "\tState: pages:%zu,stateful_items:%zu,entities:%zu",
       this->page_mgr_.page_count(),
       this->stateful_page_items_.size(),
+      this->entities_.size());
+  ESP_LOGCONFIG(TAG, "\tSubscriptions: count:%d heap_before:%zu heap_after:%zu psram_free_before:%zu psram_free_after:%zu entities:%zu",
+      ha_subscription_count,
+      this->heap_before_setup_,
+      this->heap_after_setup_,
+      this->psram_free_before_setup_,
+      this->psram_free_after_setup_,
       this->entities_.size());
 }
 
