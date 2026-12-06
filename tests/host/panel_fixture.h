@@ -169,8 +169,10 @@ struct CustomAPIDevice {
 struct APIServer {
   bool state_subscribed = false;
   std::map<std::pair<std::string, std::string>, std::function<void(StringRef)>> subscriptions;
+  std::vector<std::pair<std::string, std::string>> subscription_calls;
   void subscribe_home_assistant_state(const std::string &entity, optional<std::string> attribute,
                                       std::function<void(StringRef)> callback) {
+    subscription_calls.push_back({entity, attribute.value_or("")});
     subscriptions[{entity, attribute.value_or("")}] = std::move(callback);
   }
   void deliver(const std::string &entity, const std::string &attribute, const std::string &value) {

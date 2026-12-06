@@ -55,6 +55,18 @@ static void test_one_entity_one_subscription_set() {
   count_weather_subscriptions(server, state_calls, attr_calls);
   check(state_calls == 1, "exactly one state subscription for the weather source");
   check(attr_calls == 7, "exactly seven attribute subscriptions for the weather source");
+  // Call log (not map-keyed) proves there are no duplicate subscription calls.
+  int weather_calls = 0;
+  std::vector<std::pair<std::string, std::string>> seen;
+  for (auto &c : server.subscription_calls) {
+    if (c.first != "weather.lab") continue;
+    ++weather_calls;
+    bool dup = false;
+    for (auto &s : seen) if (s == c) { dup = true; break; }
+    check(!dup, "no repeated subscription call for the weather source");
+    seen.push_back(c);
+  }
+  check(weather_calls == 8, "exactly eight recorded subscription calls for the weather source");
   api::global_api_server = prev;
 }
 
@@ -75,6 +87,7 @@ static void test_recorded_subscription_path_updates_screensaver() {
   for (int i = 0; i < 4; ++i)
     screensaver->add_item(std::make_shared<WeatherItem>(std::string("fc") + char('0' + i)));
   panel.page_mgr_.find_page("screensaver", true);
+  panel.init_weather_forecast_slots();
   panel.setup();
   server.state_subscribed = true;
   display.clear();
@@ -82,9 +95,14 @@ static void test_recorded_subscription_path_updates_screensaver() {
   server.deliver("weather.lab", "temperature", "18.0");
   server.deliver("weather.lab", "temperature_unit", "\302\260F");
   check(display.size() >= 1, "recorded subscription path renders");
-  // The final delivery drives the wire; check the temperature/unit made it.
-  check(display.back().find("18.0") != std::string::npos, "temperature delivered through recorded path");
-  check(display.back().find("\302\260F") != std::string::npos, "temperature_unit delivered through recorded path");
+  const unsigned char expected_bytes[] = {
+    0x77,0x65,0x61,0x74,0x68,0x65,0x72,0x55,0x70,0x64,0x61,0x74,0x65,0x7e,0x7e,0x7e,
+    0xee,0x96,0x96,0x7e,0x32,0x35,0x33,0x37,0x35,0x7e,0x7e,0x31,0x38,0x2e,0x30,0xc2,
+    0xb0,0x46,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,
+    0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e,0x7e
+  };
+  const std::string expected(reinterpret_cast<const char *>(expected_bytes), sizeof(expected_bytes));
+  check(display.back() == expected, "exact weatherUpdate wire after recorded delivery");
   api::global_api_server = prev;
 }
 
