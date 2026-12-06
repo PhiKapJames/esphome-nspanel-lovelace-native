@@ -179,7 +179,7 @@ public:
   void setup() override;
   void loop() override;
 
-  std::shared_ptr<Entity> create_entity(const std::string &entity_id);
+  std::shared_ptr<WeatherEntity> create_entity(const std::string &entity_id);
 
   template <class... TArgs>
   Screensaver* create_screensaver(TArgs&&... args) {

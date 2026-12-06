@@ -280,7 +280,11 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
       this->notify_attribute_change(attr, slot);
     return;
   }
+  const bool weather_scalar = attr == ha_attr_type::humidity || attr == ha_attr_type::pressure ||
+      attr == ha_attr_type::wind_speed || attr == ha_attr_type::wind_bearing ||
+      attr == ha_attr_type::visibility;
   if (value.empty() || value == "None" || value == "none") {
+    if (weather_scalar) return;  // missing attribute stays absent, never stale
     slot.clear();
     this->notify_attribute_change(attr, slot);
     return;
