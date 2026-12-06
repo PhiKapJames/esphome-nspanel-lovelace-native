@@ -362,6 +362,37 @@ int main() {
           "parse_ha_list: escaped LF stays allowed");
   }
 
+  // hex escape C0 rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\x00'])", out);
+    check(!ok && out.empty(), "parse_ha_list: \\x00 rejected");
+  }
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\u0000'])", out);
+    check(!ok && out.empty(), "parse_ha_list: \\u0000 rejected");
+  }
+  // hex escape tab accepted
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\x09'])", out);
+    check(ok && out.size() == 1 && out[0] == std::string("\t"), "parse_ha_list: \\x09 accepted");
+  }
+  // escaped \n accepted (already covered above, repeat for C0 policy)
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\n'])", out);
+    check(ok && out.size() == 1 && out[0] == std::string("\n", 1), "parse_ha_list: escaped LF accepted");
+  }
+  // truncate + oversize skips item
+  {
+    std::string list = "['" + std::string(257, 'a') + "','b']";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out, 15, 256, true);
+    check(ok && out.size() == 1 && out[0] == "b", "parse_ha_list: truncate skips oversize item");
+  }
+
   printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,
          failures == 1 ? "" : "s");
   return failures != 0;
