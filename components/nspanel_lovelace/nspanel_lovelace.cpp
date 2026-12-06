@@ -2104,7 +2104,8 @@ std::string NSPanelLovelace::get_mode_from_index_(const std::string &entity_id, 
   int index = 0;
   if (!str_to_int(value, index) || index < 0 ||
       static_cast<size_t>(index) >= modes_ptr->size()) return {};
-  return std::string(modes_ptr->at(static_cast<size_t>(index)));
+  const auto &m = modes_ptr->at(static_cast<size_t>(index));
+  return std::string(m.data(), m.size());
 }
 
 void NSPanelLovelace::process_button_press_(
@@ -2424,7 +2425,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::shuffle_set,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::shuffle), std::string(shuffle)}
+        {to_string(ha_attr_type::shuffle), std::string(shuffle.data(), shuffle.size())}
       }});
   } else if (button_type == button_type::volumeSlider) {
     if (entity_type != entity_type::media_player) return;
@@ -2463,7 +2464,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::select_source,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::source), std::string(source_list.at(index))}
+        {to_string(ha_attr_type::source), std::string(source_list.at(index).data(), source_list.at(index).size())}
       }});
   }
   // light cards
@@ -2668,7 +2669,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::select_option,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::option), std::string(options.at(static_cast<size_t>(index)))}
+        {to_string(ha_attr_type::option), std::string(options.at(static_cast<size_t>(index)).data(), options.at(static_cast<size_t>(index)).size())}
       }});
   }
   // light
@@ -2689,7 +2690,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::effect), std::string(effects.at(static_cast<size_t>(index)))}
+        {to_string(ha_attr_type::effect), std::string(effects.at(static_cast<size_t>(index)).data(), effects.at(static_cast<size_t>(index)).size())}
       }});
   }
   // timer card

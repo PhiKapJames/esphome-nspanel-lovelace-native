@@ -72,4 +72,17 @@ else
 fi
 rm -rf "$out_psram"
 
+# USE_PSRAM compile+run leg for the dispatch/index sites in test_process_command.
+echo "--- test_process_command (PSRAM) ---"
+out_psram2=$(mktemp -d "${TMPDIR:-/tmp}/nspanel-tests-psram2.XXXXXX")
+printf '#ifndef USE_PSRAM\n#error USE_PSRAM not defined\n#endif\nint main(){return 0;}\n' > "$out_psram2/guard.cpp"
+python3 "$here/panel_sources.py" "$component" "$out_psram2" no stub-pages
+set -- "$component/config.cpp" "$component/entity.cpp" "$component/page_item_base.cpp" "$component/page_base.cpp" "$component/page_items.cpp" "$component/pages.cpp" "$component/card_base.cpp" "$component/card_items.cpp" "$component/cards.cpp" "$component/page_manager.cpp" "$component/page_item_visitor.cpp"
+if g++ -std=gnu++17 -O2 -fno-merge-constants -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti -DUSE_PSRAM   -I "$here" -I "$component" -I "$out_psram2"   "$here/test_process_command.cpp" "$@" -o "$out_psram2/test_process_command"; then
+  TZ=UTC "$out_psram2/test_process_command" >/dev/null 2>&1 || status=1
+else
+  status=1
+fi
+rm -rf "$out_psram2"
+
 exit "$status"

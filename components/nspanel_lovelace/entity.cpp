@@ -1,4 +1,10 @@
 #include "entity.h"
+#if __has_include("esphome/core/log.h")
+#include "esphome/core/log.h"
+#endif
+#ifndef ESP_LOGW
+#define ESP_LOGW(...) ((void)0)
+#endif
 
 #include <algorithm>
 
@@ -154,15 +160,15 @@ bool Entity::has_attribute(ha_attr_type attr) const {
 }
 
 void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
+  auto &slot = attributes_[static_cast<size_t>(attr)];
   if (attr == ha_attr_type::effect_list) {
     psram_vector<psram_string> parsed;
     if (parse_ha_list(value, parsed, 15, 256, true)) effects_ = std::move(parsed);
-    else effects_.clear();
+    else { effects_.clear(); slot.clear(); ESP_LOGW("nspanel_lovelace", "effect_list parse failed; non-standard sender?"); }
   }
   const bool selection_list =
       (attr == ha_attr_type::options && (is_type(entity_type::select) || is_type(entity_type::input_select))) ||
       (attr == ha_attr_type::source_list && is_type(entity_type::media_player));
-  auto &slot = attributes_[static_cast<size_t>(attr)];
   if (selection_list) {
     psram_vector<psram_string> parsed;
     if (parse_ha_list(value, parsed, 15, 256, true)) selection_options_ = std::move(parsed);
@@ -227,8 +233,7 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     if (!parse_ha_list(value, parsed, 15, 256, true)) {
       slot.clear();
     } else {
-      slot.assign(value.c_str(), value.size());
-      slot.shrink_to_fit();
+      slot.clear();
     }
   } else {
     slot.assign(value.c_str(), value.size());

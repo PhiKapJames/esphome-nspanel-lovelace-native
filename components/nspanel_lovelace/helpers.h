@@ -401,6 +401,9 @@ inline bool decode_ha_list_escape(const std::string &value, size_t &pos, size_t 
     scalar = (scalar << 4) | digit;
   }
   if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return false;
+  // Reject C0 control bytes from hex escapes except tab/LF/CR (named escapes
+  // \\t/\\n/\\r remain allowed via the named-escape path).
+  if (scalar < 0x20 && scalar != 0x09 && scalar != 0x0A && scalar != 0x0D) return false;
   if (scalar < 0x80) {
     bytes[0] = static_cast<char>(scalar);
     length = 1;
@@ -505,12 +508,31 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
         length = scalar_len;
         idx += scalar_len;
       }
-      if (decoded.size() + length > max_item_bytes) return false;
+      if (decoded.size() + length > max_item_bytes) {
+        if (truncate) {
+          // Skip the rest of this quoted item and drop it (truncate mode).
+          while (idx < inner.size() && inner[idx] != quote) {
+            if (inner[idx] == '\\') { idx++; if (idx < inner.size()) idx++; }
+            else {
+              size_t sl = utf8_scalar_size(inner, idx);
+              idx += (sl == 0) ? 1 : sl;
+            }
+          }
+          if (idx >= inner.size()) return false;
+          idx++; // consume closing quote
+          result.clear();
+          return true;
+        }
+        return false;
+      }
       decoded.append(bytes, length);
     }
     if (idx >= inner.size()) return false; // no closing quote
     idx++; // consume closing quote
-    if (decoded.size() > max_item_bytes) return false;
+    if (decoded.size() > max_item_bytes) {
+      if (truncate) { result.clear(); return true; }
+      return false;
+    }
     if (!valid_utf8(decoded)) return false;
     result = std::move(decoded);
     return true;
