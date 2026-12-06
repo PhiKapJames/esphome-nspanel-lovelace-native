@@ -32,8 +32,6 @@ public:
   virtual void on_entity_attribute_change(ha_attr_type attr, const psram_string &value) {}
 };
 
-class WeatherEntity;
-
 class Entity {
 public:
   Entity(const std::string &entity_id);
@@ -100,11 +98,6 @@ protected:
   void notify_type_change(const char *type);
   void notify_state_change(const std::string &state);
   void notify_attribute_change(ha_attr_type attr, const psram_string &value);
-};
-
-class WeatherEntity : public Entity {
-public:
-  using Entity::Entity;
 };
 
 }

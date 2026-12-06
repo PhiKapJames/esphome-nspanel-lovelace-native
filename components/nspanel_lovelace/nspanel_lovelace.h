@@ -179,7 +179,7 @@ public:
   void setup() override;
   void loop() override;
 
-  std::shared_ptr<WeatherEntity> create_entity(const std::string &entity_id);
+  std::shared_ptr<Entity> create_entity(const std::string &entity_id);
 
   template <class... TArgs>
   Screensaver* create_screensaver(TArgs&&... args) {
@@ -399,9 +399,6 @@ protected:
   void on_entity_attribute_update_(
     const std::string &entity_id, const std::string &attr_name, esphome::StringRef attr_value);
 
-  void on_weather_state_update_(const std::string &entity_id, esphome::StringRef state);
-  void on_weather_temperature_update_(const std::string &entity_id, esphome::StringRef temperature);
-  void on_weather_temperature_unit_update_(const std::string &entity_id, esphome::StringRef temperature_unit);
   void send_weather_update_command_();
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   void check_weather_forecast_();

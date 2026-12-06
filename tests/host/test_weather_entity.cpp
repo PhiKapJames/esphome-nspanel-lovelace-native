@@ -1,6 +1,6 @@
 // Permanent host regressions for the first weather-entity slice:
 // ownership/dedup, unchanged screensaver wire bytes, scalar attributes, and
-// missing-attribute non-overwrite.
+// missing-attribute clearing.
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -18,14 +18,17 @@ static void check(bool ok, const char *label) {
 
 struct WeatherEntityPanel : Panel {
   using Panel::entities_;
-  using Panel::on_weather_temperature_update_;
+  using Panel::on_entity_attribute_update_;
 };
 
-static int count_weather_subscriptions(api::APIServer &server) {
-  int n = 0;
-  for (auto &kv : server.subscriptions)
-    if (kv.first.first == "weather.lab") ++n;
-  return n;
+static void count_weather_subscriptions(api::APIServer &server, int &state_calls, int &attr_calls) {
+  state_calls = 0;
+  attr_calls = 0;
+  for (auto &kv : server.subscriptions) {
+    if (kv.first.first != "weather.lab") continue;
+    if (kv.first.second.empty()) ++state_calls;
+    else ++attr_calls;
+  }
 }
 
 static void test_one_entity_one_subscription_set() {
@@ -47,20 +50,21 @@ static void test_one_entity_one_subscription_set() {
   panel.page_mgr_.find_page("screensaver", true);
   panel.setup();
 
-  check(panel.entities_.size() == 1, "one WeatherEntity when weather id appears twice");
-  // The host fake only records attribute subscriptions (state goes through
-  // the no-op CustomAPIDevice path), so 7 is the pinned, recordable count.
-  check(count_weather_subscriptions(server) == 7,
-        "one recorded subscription set (7) for the weather source");
+  check(panel.entities_.size() == 1, "one Entity when weather id appears twice");
+  int state_calls = 0, attr_calls = 0;
+  count_weather_subscriptions(server, state_calls, attr_calls);
+  check(state_calls == 1, "exactly one state subscription for the weather source");
+  check(attr_calls == 7, "exactly seven attribute subscriptions for the weather source");
   api::global_api_server = prev;
 }
 
-static void test_screensaver_bytes_unchanged() {
+static void test_recorded_subscription_path_updates_screensaver() {
   WeatherEntityPanel panel;
   host_millis += 70000;
   display.clear();
   api::APIServer server;
   server.state_subscribed = false;
+  auto *prev = api::global_api_server;
   api::global_api_server = &server;
   panel.set_weather_entity_id("weather.lab");
   auto *screensaver = panel.create_screensaver("screensaver");
@@ -71,8 +75,36 @@ static void test_screensaver_bytes_unchanged() {
   for (int i = 0; i < 4; ++i)
     screensaver->add_item(std::make_shared<WeatherItem>(std::string("fc") + char('0' + i)));
   panel.page_mgr_.find_page("screensaver", true);
+  panel.setup();
+  server.state_subscribed = true;
+  display.clear();
+  server.deliver("weather.lab", "", "rainy");
+  server.deliver("weather.lab", "temperature", "18.0");
+  server.deliver("weather.lab", "temperature_unit", "\302\260F");
+  check(display.size() >= 1, "recorded subscription path renders");
+  // The final delivery drives the wire; check the temperature/unit made it.
+  check(display.back().find("18.0") != std::string::npos, "temperature delivered through recorded path");
+  check(display.back().find("\302\260F") != std::string::npos, "temperature_unit delivered through recorded path");
+  api::global_api_server = prev;
+}
+
+static void test_screensaver_bytes_unchanged() {
+  WeatherEntityPanel panel;
+  host_millis += 70000;
+  display.clear();
+  WeatherItem::temperature_unit = "\302\260C";
+  panel.set_weather_entity_id("weather.lab");
+  panel.create_entity("weather.lab");
+  auto *screensaver = panel.create_screensaver("screensaver");
+  auto current = std::make_shared<WeatherItem>("current");
+  current->set_icon_by_weather_condition("sunny");
+  current->set_value("21.5");
+  screensaver->add_item(current);
+  for (int i = 0; i < 4; ++i)
+    screensaver->add_item(std::make_shared<WeatherItem>(std::string("fc") + char('0' + i)));
+  panel.page_mgr_.find_page("screensaver", true);
   panel.init_weather_forecast_slots();
-  panel.on_weather_temperature_update_("weather.lab", "21.5");
+  panel.on_entity_attribute_update_("weather.lab", "temperature", "21.5");
   check(display.size() == 1, "initial render publishes once");
   const std::string expected = "weatherUpdate~~~\356\226\230~65504~~21.5\302\260C~~~~~~~~~~~~~~~~~~~~~~~~";
   check(display.back() == expected, "screensaver wire bytes unchanged");
@@ -100,7 +132,7 @@ static void test_scalar_attributes_readable() {
   api::global_api_server = prev;
 }
 
-static void test_missing_attribute_does_not_overwrite() {
+static void test_missing_attribute_clears() {
   api::APIServer server;
   server.state_subscribed = true;
   auto *prev = api::global_api_server;
@@ -112,18 +144,18 @@ static void test_missing_attribute_does_not_overwrite() {
   server.deliver("weather.lab", "humidity", "45");
   check(entity->get_attribute(ha_attr_type::humidity) == "45", "humidity present");
   server.deliver("weather.lab", "humidity", "");
-  check(entity->get_attribute(ha_attr_type::humidity) == "45", "empty does not overwrite present value");
-  // An unrelated attribute delivery does not clobber humidity either.
+  check(entity->get_attribute(ha_attr_type::humidity) == "", "empty clears the attribute");
   server.deliver("weather.lab", "pressure", "1013");
-  check(entity->get_attribute(ha_attr_type::humidity) == "45", "other attr does not clobber humidity");
+  check(entity->get_attribute(ha_attr_type::humidity) == "", "other attr does not change humidity");
   api::global_api_server = prev;
 }
 
 int main() {
   test_one_entity_one_subscription_set();
+  test_recorded_subscription_path_updates_screensaver();
   test_screensaver_bytes_unchanged();
   test_scalar_attributes_readable();
-  test_missing_attribute_does_not_overwrite();
+  test_missing_attribute_clears();
   std::printf("ok weather entity slice\n");
   return 0;
 }

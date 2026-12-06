@@ -36,7 +36,7 @@ struct WeatherPanel : Panel {
   using NSPanelLovelace::reparse_mode_;
   using NSPanelLovelace::expire_weather_slots_;
   using NSPanelLovelace::publish_weather_slots_;
-  using NSPanelLovelace::on_weather_temperature_update_;
+  using NSPanelLovelace::on_entity_attribute_update_;
   using NSPanelLovelace::weather_in_flight_;
   using NSPanelLovelace::weather_pending_slot_;
   using NSPanelLovelace::weather_slot_dates_;
@@ -522,7 +522,8 @@ static void test_initial_slots_blank_on_wire() {
     screensaver->add_item(std::make_shared<WeatherItem>(std::string("fc") + char('0' + i)));
   panel.page_mgr_.find_page("screensaver", true);
   panel.init_weather_forecast_slots();
-  panel.on_weather_temperature_update_("weather.lab", "21.5");  // production render trigger
+  panel.create_entity("weather.lab");
+  panel.on_entity_attribute_update_("weather.lab", "temperature", "21.5");  // production render trigger
   check(display.size() == 1, "initial render publishes once");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
@@ -575,7 +576,8 @@ static void test_out_of_order_success_cannot_overwrite_newer_data() {
   check(display.empty(), "out-of-order success does not re-render the screensaver");
   // Force a fresh production render: the stored forecast must still be the
   // newer reply's, not the stale one's.
-  panel.on_weather_temperature_update_("weather.lab", "20.0");
+  panel.create_entity("weather.lab");
+  panel.on_entity_attribute_update_("weather.lab", "temperature", "20.0");
   check(display.size() == 1, "current-condition update republishes the screensaver");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
