@@ -491,13 +491,11 @@ void NSPanelLovelace::loop() {
   }
 }
 
-std::shared_ptr<WeatherEntity> NSPanelLovelace::create_entity(const std::string &entity_id) {
+std::shared_ptr<Entity> NSPanelLovelace::create_entity(const std::string &entity_id) {
   for (auto &e : this->entities_) {
-    if (entity_id == e->get_entity_id()) {
-      return std::static_pointer_cast<WeatherEntity>(e);
-    }
+    if (entity_id == e->get_entity_id()) return e;
   }
-  auto entity = std::make_shared<WeatherEntity>(entity_id);
+  auto entity = std::make_shared<Entity>(entity_id);
   this->entities_.push_back(entity);
   return entity;
 }
