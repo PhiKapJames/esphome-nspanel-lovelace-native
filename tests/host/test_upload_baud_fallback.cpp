@@ -97,6 +97,7 @@ static void reset_state() {
   host_reboot_calls = 0;
   host_feed_wdt_calls = 0;
   host_gpio_high_calls = 0;
+  host_feed_wdt_advances_time = true;
   host_delay_hook = {};
   host_read_byte_hook = {};
   esphome::network::connectivity_checks = 0;

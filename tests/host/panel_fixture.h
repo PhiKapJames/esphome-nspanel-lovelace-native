@@ -38,7 +38,7 @@
 #endif
 #define GPIO_NUM_4 4
 #define pdMS_TO_TICKS(n) (n)
-int host_gpio_high_calls = 0;
+inline int host_gpio_high_calls = 0;
 inline void gpio_set_level(int, int level) { if (level) ++host_gpio_high_calls; }
 static std::function<void(int)> host_delay_hook;
 inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
@@ -141,11 +141,12 @@ uint32_t millis() { return static_cast<uint32_t>(host_millis); }
 uint64_t millis_64() { return host_millis; }
 int host_reboot_calls = 0;
 int host_feed_wdt_calls = 0;
+// Opt-in: lets a test drive a feed-only wait loop (no delays) through fake time.
+bool host_feed_wdt_advances_time = false;
 struct HostApp {
   void feed_wdt() {
     ++host_feed_wdt_calls;
-    // One millisecond per feed keeps a wait loop that only feeds (no delay) finite.
-    if (host_delay_hook) host_delay_hook(1);
+    if (host_feed_wdt_advances_time && host_delay_hook) host_delay_hook(1);
   }
   std::function<void()> teardown;
   void safe_reboot() {
@@ -155,8 +156,8 @@ struct HostApp {
 } App;
 #ifdef USE_NSPANEL_TFT_UPLOAD
 namespace network {
-int connectivity_checks = 0;
-bool connected = false;
+inline int connectivity_checks = 0;
+inline bool connected = false;
 bool is_connected() { ++connectivity_checks; return connected; }
 }
 #endif
