@@ -41,6 +41,8 @@
 inline void gpio_set_level(int, int) {}
 static std::function<void(int)> host_delay_hook;
 inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
+inline void delay(uint32_t ms) { if (host_delay_hook) host_delay_hook(static_cast<int>(ms)); }
+inline void yield() {}
 static std::function<void(uint8_t)> host_read_byte_hook;
 
 #include "host_time.h"
@@ -138,7 +140,10 @@ uint64_t millis_64() { return host_millis; }
 int host_reboot_calls = 0;
 int host_feed_wdt_calls = 0;
 struct HostApp {
-  void feed_wdt() { ++host_feed_wdt_calls; }
+  void feed_wdt() {
+    ++host_feed_wdt_calls;
+    if (host_delay_hook) host_delay_hook(1);
+  }
   std::function<void()> teardown;
   void safe_reboot() {
     ++host_reboot_calls;
@@ -148,7 +153,8 @@ struct HostApp {
 #ifdef USE_NSPANEL_TFT_UPLOAD
 namespace network {
 int connectivity_checks = 0;
-bool is_connected() { ++connectivity_checks; return false; }
+bool connected = false;
+bool is_connected() { ++connectivity_checks; return connected; }
 }
 #endif
 namespace api {

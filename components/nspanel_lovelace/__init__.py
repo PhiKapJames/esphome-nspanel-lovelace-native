@@ -1532,6 +1532,11 @@ async def to_code(config):
 
     # TODO: check that upload_tft() function is not used anywhere
     if enable_tft_upload:
+        # Audit (2026-12-05): upload_tft() is guarded by #ifdef USE_NSPANEL_TFT_UPLOAD in
+        # nspanel_lovelace_upload_idf.cpp and referenced from the header; the flag must reach
+        # every TU that compiles/calls it. add_define() (cg/core) left the symbol undefined at
+        # link (FIXME below, reproduced historically), so we emit a global build flag instead.
+        # Do not switch back to add_define without a clean link of upload-enabled configs.
         # FIXME when using add_define, the code wont build because of
         #       an undefined reference to 'upload_tft' during linking
         # cg.add_define("USE_NSPANEL_TFT_UPLOAD")
