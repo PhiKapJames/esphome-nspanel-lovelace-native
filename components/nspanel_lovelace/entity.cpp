@@ -101,12 +101,10 @@ void Entity::set_entity_id(const std::string &entity_id) {
   }
 
   // extract the text from iText entities
-  // todo: remove this after creating a StaticTextItem
-  if (this->is_type(entity_type::itext)) {
-    auto pos = this->entity_id_.rfind('.', strlen(entity_type::itext) + 1);
-    if (pos != std::string::npos && pos < this->entity_id_.length()) {
-      this->set_state(this->entity_id_.substr(pos + 1));
-    }
+  // iText renders as text via its pseudo-entity; no separate item needed
+  if (this->is_type(entity_type::itext) &&
+      this->entity_id_.size() >= strlen("iText.")) {
+    this->set_state(this->entity_id_.substr(strlen("iText.")));
   }
 }
 
