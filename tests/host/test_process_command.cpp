@@ -1482,6 +1482,51 @@ static void test_light_color_temp_kelvin() {
   check(calls.empty(), "missing/invalid kelvin attrs do not produce service call");
 }
 
+static void test_mode_list_comma_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  climate->set_attribute(ha_attr_type::preset_modes, "['Eco, low','High']");
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,0");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "climate.test"}, {"preset_mode", "Eco, low"}},
+        "preset mode value containing comma renders as one option");
+}
+
+static void test_mode_list_truncation_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  std::string list = "[";
+  for (int i = 0; i < 16; ++i) {
+    if (i) list += ",";
+    list += "'m" + std::to_string(i) + "'";
+  }
+  list += "]";
+  climate->set_attribute(ha_attr_type::preset_modes, list);
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,14");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "climate.test"}, {"preset_mode", "m14"}},
+        "16-item mode list keeps index 14 aligned after truncation");
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,15");
+  check(calls.empty(), "16-item mode list truncates index 15");
+}
+
+static void test_supported_color_modes_enum_regression() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "[<ColorMode.X: 'xcolor_temp'>]");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.light");
+  check(light_temperature_field() == "disable", "enum-repr supported_color_modes exact membership");
+}
+
 int main() {
   api::APIServer server;
   server.state_subscribed = true;
@@ -1512,5 +1557,8 @@ int main() {
   test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
+  test_mode_list_comma_regression();
+  test_mode_list_truncation_regression();
+  test_supported_color_modes_enum_regression();
   return failures != 0;
 }
