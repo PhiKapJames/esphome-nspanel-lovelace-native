@@ -485,8 +485,6 @@ inline size_t utf8_scalar_size(const StringT &s, size_t pos) {
 // truncate: when true, a list with more than max_items items keeps the first
 // max_items and ignores the rest (success); when false (default), excess items
 // fail closed. Malformed input among the kept items always fails closed.
-// Raw C0 control bytes (NUL, LF, CR, ...) inside quoted items are rejected;
-// escaped sequences such as \\n remain allowed.
 template<typename OutVec = std::vector<std::string>>
 inline bool parse_ha_list(const std::string &value, OutVec &out,
                           size_t max_items = 15, size_t max_item_bytes = 256,
@@ -629,7 +627,7 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
       if (!parse_quoted(i, val)) return false;
       item = std::move(val);
     } else {
-      // bare None/none token -> decodes to empty, rejected below
+      // bare None/none token -> decodes to empty, skipped below
       if (inner.compare(i, 4, "None") == 0) {
         size_t j = i + 4;
         if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||

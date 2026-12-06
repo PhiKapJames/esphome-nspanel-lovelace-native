@@ -499,6 +499,32 @@ static void test_effect_utf8() {
   check(calls.empty(), "16th effect is not selectable");
 }
 
+static void test_select_truncation() {
+  Panel panel;
+  auto sel = panel.create_entity("select.test");
+  panel.create_page<EntitiesCard>("select-page")->add_item(std::make_shared<EntitiesCardEntityItem>("select", sel));
+  std::string list = "[";
+  for (int i = 0; i < 16; ++i) {
+    if (i) list += ",";
+    list += "'o" + std::to_string(i) + "'";
+  }
+  list += "]";
+  panel.on_entity_attribute_update_("select.test", "options", list);
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupInSel,uuid.select");
+  panel.submit_fixture_picker("select", sel.get());
+  // 15 rendered slots
+  check(!display.empty() && display.front().find("~o0?o1?o2?o3?o4?o5?o6?o7?o8?o9?o10?o11?o12?o13?o14~") != std::string::npos,
+        "select truncates 16 options to 15 rendered slots");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.select,mode-select,14");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "select.test"}, {"option", "o14"}},
+        "select 15th option (index 14) dispatches");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.select,mode-select,15");
+  check(calls.empty(), "select 16th option (index 15) is not dispatched");
+}
+
 static void test_uuid() {
   Panel panel;
   const auto cover = panel.create_entity("cover.test");
@@ -1473,6 +1499,7 @@ int main() {
   test_light_color_temp_kelvin();
   test_light_temperature_refresh();
   test_effect_utf8();
+  test_select_truncation();
   test_cover_popup();
   test_details();
   test_thermostat_steps();
