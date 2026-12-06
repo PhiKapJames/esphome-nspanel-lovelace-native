@@ -38,7 +38,8 @@
 #endif
 #define GPIO_NUM_4 4
 #define pdMS_TO_TICKS(n) (n)
-inline void gpio_set_level(int, int) {}
+int host_gpio_high_calls = 0;
+inline void gpio_set_level(int, int level) { if (level) ++host_gpio_high_calls; }
 static std::function<void(int)> host_delay_hook;
 inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
 inline void delay(uint32_t ms) { if (host_delay_hook) host_delay_hook(static_cast<int>(ms)); }
@@ -112,8 +113,9 @@ struct Component {
 namespace uart {
 struct UARTComponent {
   uint32_t baud_rate{115200};
+  std::vector<uint32_t> baud_history;
   uint32_t get_baud_rate() const { return baud_rate; }
-  void set_baud_rate(uint32_t b) { baud_rate = b; }
+  void set_baud_rate(uint32_t b) { baud_rate = b; baud_history.push_back(b); }
   void load_settings() {}
 };
 struct UARTDevice {
@@ -142,6 +144,7 @@ int host_feed_wdt_calls = 0;
 struct HostApp {
   void feed_wdt() {
     ++host_feed_wdt_calls;
+    // One millisecond per feed keeps a wait loop that only feeds (no delay) finite.
     if (host_delay_hook) host_delay_hook(1);
   }
   std::function<void()> teardown;

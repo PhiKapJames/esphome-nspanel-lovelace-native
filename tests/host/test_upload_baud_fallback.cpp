@@ -96,6 +96,7 @@ static void reset_state() {
   host_millis = 0;
   host_reboot_calls = 0;
   host_feed_wdt_calls = 0;
+  host_gpio_high_calls = 0;
   host_delay_hook = {};
   host_read_byte_hook = {};
   esphome::network::connectivity_checks = 0;
@@ -119,37 +120,56 @@ int main() {
     reset_state();
     UploadPanel p;
     init_panel(p);
-    bool injected_handshake_ack = false;
+    bool saw_upload_cmd = false;
+    uint32_t baud_at_upload_cmd = 0;
+    bool pending_ack = false;
+    bool startup_injected = false;
     int ack_injections = 0;
+    host_read_byte_hook = [&pending_ack](uint8_t b) {
+      if (b == 0x05) pending_ack = false;
+    };
     host_delay_hook = [&](int ms) {
       host_millis += static_cast<uint64_t>(ms > 0 ? ms : 1);
-      // No comok ever injected during probe (rx stays empty). Once the
-      // handshake command is sent, inject 0x05 for the handshake ACK wait
-      // and for the single chunk ACK wait. After the chunk is read, inject
-      // "startup" so upload_end_(true) can confirm.
-      if (tx_contains(p, "whmi-wris") && p.rx.empty()) {
-        const bool chunk_read = http_read_pos >= http_body.size();
-        if (!chunk_read || ack_injections < 2) {
-          p.rx.push_back(0x05);
-          ++ack_injections;
-          if (!injected_handshake_ack) injected_handshake_ack = true;
-        } else {
-          push_bytes(p, "startup");
-        }
+      if (!tx_contains(p, "whmi-wris")) return;
+      if (!saw_upload_cmd) {
+        saw_upload_cmd = true;
+        baud_at_upload_cmd = p.uart_parent.baud_rate;
+      }
+      if (pending_ack || startup_injected) return;
+      // Inject only when the previous reply was consumed, so a stale ACK can
+      // never satisfy a later wait.
+      if (ack_injections == 0) {
+        p.rx.push_back(0x05);
+        pending_ack = true;
+        ++ack_injections;
+      } else if (ack_injections == 1 && http_read_pos >= http_body.size()) {
+        p.rx.push_back(0x05);
+        pending_ack = true;
+        ++ack_injections;
+      } else if (ack_injections >= 2 && http_read_pos >= http_body.size()) {
+        push_bytes(p, "startup");
+        startup_injected = true;
       }
     };
 
     const bool ok = p.upload_tft("http://example.invalid/fw.tft");
 
-    assert(injected_handshake_ack);
-    assert(http_perform_calls == 1);  // reached HTTP stage
-    assert(http_open_calls >= 1);
-    assert(ack_injections >= 2);  // handshake + chunk ack
+    assert(saw_upload_cmd);
+    // The failed probe must have reverted to the configured baud before the
+    // upload command, not merely at upload_end_.
+    assert(baud_at_upload_cmd == 115200);
+    const std::vector<uint32_t> expected_probe{115200, 19200, 9600, 57600, 38400, 4800, 2400, 115200};
+    assert(p.uart_parent.baud_history == expected_probe);
+    assert(http_perform_calls == 1);
+    assert(http_open_calls == 1);  // the one GET transfer
+    assert(ack_injections == 2);   // handshake + chunk ACK consumed
+    assert(startup_injected);
     assert(ok);
     assert(!p.is_updating_);
     assert(!p.tft_startup_unconfirmed_);
-    // Baud restored to configured/default after failed probe.
     assert(p.uart_parent.baud_rate == 115200);
+    assert(host_gpio_high_calls == 0);  // no display reset on success
+    assert(host_feed_wdt_calls > 0);
   }
 
   // (b) No comok anywhere and no ACK during handshake => upload_end_(false)
@@ -165,9 +185,10 @@ int main() {
 
     assert(!ok);
     assert(http_perform_calls == 1);  // reached HTTP/handshake stage
+    assert(http_open_calls == 0);     // handshake failed before any transfer
     assert(!p.is_updating_);
     assert(host_reboot_calls == 0);
-    // upload_end_(false) restores baud and does a soft reset (no reboot).
+    assert(host_gpio_high_calls == 1);  // documented soft reset on failure
     assert(p.uart_parent.baud_rate == 115200);
   }
 
@@ -192,9 +213,11 @@ int main() {
     assert(!ok);
     assert(injected);
     assert(http_perform_calls == 1);
+    assert(http_open_calls == 0);  // handshake failed before any transfer
     assert(!p.is_updating_);
     assert(host_reboot_calls == 0);
     assert(p.tft_startup_unconfirmed_ == false);
+    assert(host_gpio_high_calls == 1);  // documented soft reset on failure
     assert(p.uart_parent.baud_rate == 115200);
   }
 
