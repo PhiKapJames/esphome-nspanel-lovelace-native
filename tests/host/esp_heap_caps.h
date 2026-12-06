@@ -1,14 +1,16 @@
 // Host-build stub for the ESP-IDF header that helpers.h includes.
-// Only the two entry points psram_available()/psram_used() reference are needed;
-// the helper tests never call them.
+// psram_available()/psram_used() and the PSRAMAllocator fakes (malloc/free)
+// are the entry points exercised here; the helper tests do not call the
+// former.
 #pragma once
 
 #include <stdint.h>
 #include <stddef.h>
 #include <cstdlib>
 
+// ESP-IDF values: bit 0 is MALLOC_CAP_EXEC, bit 2 is MALLOC_CAP_8BIT.
 #define MALLOC_CAP_SPIRAM (1u << 10)
-#define MALLOC_CAP_8BIT (1u << 0)
+#define MALLOC_CAP_8BIT (1u << 2)
 
 inline size_t heap_caps_get_total_size(uint32_t) { return 0; }
 inline size_t heap_caps_get_free_size(uint32_t) { return 0; }

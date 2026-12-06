@@ -56,4 +56,20 @@ for test in test_helpers test_list_storage test_list_parser test_display_dim tes
     status=1
   fi
 done
+
+# Explicit PSRAM-allocator leg for the storage spike: compile only
+# test_list_storage with -DUSE_PSRAM so the PSRAMAllocator path is exercised.
+# Kept separate (not via CXXFLAGS) so MALLOC_CAP_* fakes do not affect other tests.
+echo "--- test_list_storage (PSRAM) ---"
+out_psram=$(mktemp -d "${TMPDIR:-/tmp}/nspanel-tests-psram.XXXXXX")
+python3 "$here/panel_sources.py" "$component" "$out_psram" no stub-pages
+if g++ -std=gnu++17 -O2 -fno-merge-constants -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti -DUSE_PSRAM \
+  -I "$here" -I "$component" -I "$out_psram" \
+  "$here/test_list_storage.cpp" -o "$out_psram/test_list_storage"; then
+  TZ=UTC "$out_psram/test_list_storage" || status=1
+else
+  status=1
+fi
+rm -rf "$out_psram"
+
 exit "$status"

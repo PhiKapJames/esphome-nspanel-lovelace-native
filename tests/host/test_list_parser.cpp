@@ -147,16 +147,16 @@ int main() {
     bool ok = parse_ha_list("[None]", out);
     check(!ok && out.empty(), "parse_ha_list: bare None in list rejected");
   }
-  // unmatched double quote rejected
+  // unmatched double quote rejected (passes bracket check)
   {
     std::vector<std::string> out;
-    bool ok = parse_ha_list("[\"a", out);
+    bool ok = parse_ha_list("[\"a]", out);
     check(!ok && out.empty(), "parse_ha_list: unmatched quote rejected");
   }
-  // backslash at end of input rejected
+  // backslash at end of quoted input rejected (passes bracket check)
   {
     std::vector<std::string> out;
-    bool ok = parse_ha_list("['a\\", out);
+    bool ok = parse_ha_list("['a\\']", out);
     check(!ok && out.empty(), "parse_ha_list: trailing backslash rejected");
   }
   // \\u escape
@@ -169,7 +169,7 @@ int main() {
   {
     std::vector<std::string> out;
     bool ok = parse_ha_list("['\\U0001f600']", out);
-    check(ok && out.size() == 1, "parse_ha_list: U escape accepted");
+    check(ok && out.size() == 1 && out[0] == std::string("\xf0\x9f\x98\x80"), "parse_ha_list: U escape decoded");
   }
   // \\xa0 content asserted
   {
@@ -226,6 +226,48 @@ int main() {
     std::vector<std::string> out;
     bool ok = parse_ha_list("[<ColorMode.HS: 'hs value'>]", out);
     check(ok && same(out, {"hs value"}), "parse_ha_list: enum value with space");
+  }
+  // escape rejection: surrogate
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\ud800']", out);
+    check(!ok && out.empty(), "parse_ha_list: surrogate escape rejected");
+  }
+  // escape rejection: scalar too large
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\U00110000']", out);
+    check(!ok && out.empty(), "parse_ha_list: out-of-range scalar rejected");
+  }
+  // escape rejection: truncated u
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\u12']", out);
+    check(!ok && out.empty(), "parse_ha_list: truncated u escape rejected");
+  }
+  // escape rejection: non-hex x
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\xzz']", out);
+    check(!ok && out.empty(), "parse_ha_list: non-hex x escape rejected");
+  }
+  // escape rejection: unknown escape
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\q']", out);
+    check(!ok && out.empty(), "parse_ha_list: unknown escape rejected");
+  }
+  // enum prefix shape: space in prefix
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[<Foo Bar: 'x'>]", out);
+    check(!ok && out.empty(), "parse_ha_list: enum prefix with space rejected");
+  }
+  // enum prefix shape: leading digit
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[<1Foo: 'x'>]", out);
+    check(!ok && out.empty(), "parse_ha_list: enum prefix leading digit rejected");
   }
   // spaces around
   {

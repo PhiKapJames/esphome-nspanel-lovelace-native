@@ -568,7 +568,6 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
       expect_item = true;
       continue;
     }
-    if (!expect_item) return false; // missing comma between items
     if (item_count >= max_items) return false;
     ++item_count;
 
@@ -636,7 +635,6 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
 
     if (item.size() > max_item_bytes) return false;
     if (item.empty()) return false; // fail-closed on empty items
-    if (!valid_utf8(item)) return false;
     result.push_back(std::move(item));
     expect_item = false;
 
