@@ -749,14 +749,12 @@ inline bool try_get_value(
 }
 
 template<typename Value, size_t Size, typename KeyT>
-inline const Value &get_value_or_default(
+inline Value get_value_or_default(
     const FrozenCharMap<Value, Size> &map,
     const KeyT &key,
     const Value &default_value,
     const char *fallback_key = nullptr) {
-  // todo: fix this bad implementation
-  //       use pointers and unwrap Value?
-  static Value ret{};
+  Value ret{};
   const char *key_cstr;
   if constexpr (std::is_same_v<std::decay_t<KeyT>, const char*>)
     key_cstr = key;

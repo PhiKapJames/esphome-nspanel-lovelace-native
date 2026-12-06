@@ -130,7 +130,7 @@ CONF_SCREENSAVER_WEATHER = "weather"
 CONF_SCREENSAVER_WEATHER_RESTART_AFTER_STALL = "restart_after_forecast_stall"
 CONF_SCREENSAVER_STATUS_ICON_LEFT = "status_icon_left"
 CONF_SCREENSAVER_STATUS_ICON_RIGHT = "status_icon_right"
-CONF_SCREENSAVER_STATUS_ICON_ALT_FONT = "alt_font" # todo: to_code
+CONF_SCREENSAVER_STATUS_ICON_ALT_FONT = "alt_font"
 CONF_SCREENSAVER_DOUBLE_TAP_TO_UNLOCK = "double_tap_to_unlock"
 CONF_SCREENSAVER_WEATHER_ICON_COLOR = "icon_color"
 
@@ -1291,7 +1291,6 @@ def emit_cards(nspanel, config, ctx, screensaver_uuid) -> None:
                 f"{unique_ptr.template(NavigationItem)}({navright_statement})"))
             cg.add(card_class.set_nav_right(cg.global_ns.class_(navright_variable)))
 
-        # todo: create qr page specific function
         if card_config[CONF_CARD_TYPE] == CARD_QR:
             if CONF_CARD_QR_TEXT in card_config:
                 cg.add(card_class.set_qr_text(card_config[CONF_CARD_QR_TEXT]))

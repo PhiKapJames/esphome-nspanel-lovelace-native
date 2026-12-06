@@ -246,6 +246,23 @@ int main() {
   }
   {
     QueuePanel p;
+    auto entity = p.create_entity("select.comma");
+    p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("choice", entity));
+    p.on_entity_attribute_update_("select.comma", "options", "['One, with comma','Two']");
+    p.on_entity_attribute_update_("select.comma", "state", "One, with comma");
+    p.run_timeout("select.comma");
+    while (p.queued()) p.drain_one();
+    p.tx.clear();
+    p.event("event,pageOpenDetail,popupInSel,uuid.choice");
+    while (p.queued()) p.drain_one();
+    std::vector<uint8_t> wire;
+    for (const auto &s : {std::string("entityUpdateDetail2~uuid.choice~~17299~select~One, with comma~One, with comma?Two~"), std::string("timeout~10")}) {
+      auto f = Panel::encode(s); wire.insert(wire.end(), f.begin(), f.end());
+    }
+    check(p.tx == wire, "quoted option containing a comma survives the picker wire");
+  }
+  {
+    QueuePanel p;
     auto e = p.create_entity("select.empty_deferred");
     p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("empty", e));
     p.on_entity_attribute_update_("select.empty_deferred", "options", "[]");

@@ -95,7 +95,7 @@ void Entity::set_entity_id(const std::string &entity_id) {
 
   if (!this->type_overridden_) {
     if (!this->set_type(get_entity_type(this->entity_id_))) {
-      // todo: should we be setting a fallback type?
+      // Unknown domains render as plain text.
       this->type_ = entity_type::text;
     }
   }

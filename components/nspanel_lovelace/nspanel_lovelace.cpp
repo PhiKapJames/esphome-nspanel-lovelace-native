@@ -583,7 +583,6 @@ bool NSPanelLovelace::process_data_() {
   uint8_t new_byte = data[at];
 
   // Nextion Startup event
-  // todo: store 'tft_connected' state?
   if (data[0] == 0x0) {
     if (at > 5) return false;
     static constexpr uint8_t seq[] = {0x00,0x00,0x00,0xFF,0xFF,0xFF};
@@ -1735,9 +1734,8 @@ bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &comma
 void NSPanelLovelace::notify_on_screensaver(
     const std::string &heading, const std::string &message,
     uint32_t timeout_ms) {
-  // notification will not show up if we are not on the screensaver
-  // todo: could force a switch to screensaver or show the notification if
-  //       the user navigates back to screensaver within the timeout period
+  // Notifications only show on the screensaver; the timeout is their validity
+  // window, so they expire unseen rather than appearing after a later return.
   auto page = this->page_mgr_.current_page();
   if (!page || !page->is_type(page_type::screensaver)) return;
   
@@ -1872,7 +1870,6 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
 
   if ((mode & datetime_mode::date) == datetime_mode::date) {
     std::string datefmt(date_format);
-    // todo: fetch from config before using default value
     if (datefmt.empty())
       datefmt = this->date_format_;
     // newlib rejects "%-d", causing ESPHome to display "ERROR" instead of the date.
@@ -2007,7 +2004,6 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
 
   if ((mode & datetime_mode::time) == datetime_mode::time) {
     std::string timefmt(time_format);
-    // todo: fetch from config before using default value
     if (timefmt.empty())
       timefmt = this->time_format_;
     expand_unpadded_hour(timefmt, now.hour);
@@ -2040,7 +2036,7 @@ void NSPanelLovelace::check_time_() {
   if (!this->time_id_.has_value())
     return;
 
-  // todo: only check if the current page is screensaver?
+  // Always checked: cheap, and keeps the screensaver clock current whenever it is shown.
   ESPTime now = this->time_id_.value()->now();
   const bool valid = now.is_valid();
   // Retry each rejected frame independently, preserving date-before-time order.
@@ -2939,7 +2935,6 @@ void NSPanelLovelace::on_entity_attribute_update_(
     }
 
     // re-render only if the entity is on the currently active card
-    // todo: this doesnt account for popup pages
     for (auto &item : page->get_items()) {
       auto stateful_item = page_item_cast<StatefulPageItem>(item.get());
       if (stateful_item == nullptr) continue;
@@ -2993,13 +2988,6 @@ void NSPanelLovelace::on_entity_attribute_update_(
         return;
       }
     }
-    
-    // todo: implement popup page checks too
-    // if (this->popup_page_current_uuid_ == item->get_uuid()) {
-    //   this->render_popup_page_update_(item);
-    // } else if (this->popup_page_current_uuid_.empty()) {
-    //   this->render_item_update_(page);
-    // }
   });
 }
 
