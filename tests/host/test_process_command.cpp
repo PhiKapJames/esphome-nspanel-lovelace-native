@@ -397,7 +397,7 @@ static void test_light_effect_popup() {
         calls.front().data == Data{{"entity_id", "light.test"}, {"brightness", "76"}},
         "brightness repeat queued before picker closure still dispatches");
 
-  panel.on_entity_attribute_update_("light.test", "effect_list", "['?', 'Pulse?Fast', 'Sea~Blue, Slow']");
+  panel.on_entity_attribute_update_("light.test", "effect_list", "['', '?', 'Pulse?Fast', '', 'Sea~Blue, Slow']");
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
   panel.submit_fixture_picker("light", light.get());

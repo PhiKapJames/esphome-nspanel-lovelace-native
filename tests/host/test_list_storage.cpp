@@ -59,6 +59,29 @@ int main() {
   check(v.empty(), "psram_vector: clear empties the vector");
   check(v.size() == 0, "psram_vector: size zero after clear");
 
+  // parse_ha_list specialization coverage on PSRAM types.
+  {
+    psram_vector<psram_string> out;
+    bool ok = parse_ha_list("['a','b']", out);
+    check(ok && out.size() == 2, "psram parse_ha_list: valid items");
+  }
+  {
+    psram_vector<psram_string> out;
+    bool ok = parse_ha_list("[\"One, with comma\",\"Two\"]", out);
+    check(ok && out.size() == 2, "psram parse_ha_list: comma item");
+  }
+  {
+    std::string list = "[";
+    for (int i = 0; i < 16; ++i) {
+      if (i) list += ",";
+      list += "'a'";
+    }
+    list += "]";
+    psram_vector<psram_string> out;
+    bool ok = parse_ha_list(list, out, 15, 256, true);
+    check(ok && out.size() == 15, "psram parse_ha_list: truncated 16 -> 15");
+  }
+
   printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,
          failures == 1 ? "" : "s");
   return failures != 0;

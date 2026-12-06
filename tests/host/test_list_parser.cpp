@@ -130,22 +130,23 @@ int main() {
     bool ok = parse_ha_list("['a' 'b']", out);
     check(!ok && out.empty(), "parse_ha_list: missing comma rejected");
   }
-  // empty quoted item rejected
+  // empty quoted item is skipped
   {
     std::vector<std::string> out;
     bool ok = parse_ha_list("['']", out);
-    check(!ok && out.empty(), "parse_ha_list: empty quoted item rejected");
+    check(ok && out.empty(), "parse_ha_list: empty quoted item skipped");
   }
   {
     std::vector<std::string> out;
     bool ok = parse_ha_list("['a','','b']", out);
-    check(!ok && out.empty(), "parse_ha_list: empty item in list rejected");
+    check(ok && out.size() == 2 && out[0] == "a" && out[1] == "b",
+          "parse_ha_list: empty item in list skipped");
   }
-  // bare None inside list rejected
+  // bare None inside list is skipped
   {
     std::vector<std::string> out;
     bool ok = parse_ha_list("[None]", out);
-    check(!ok && out.empty(), "parse_ha_list: bare None in list rejected");
+    check(ok && out.empty(), "parse_ha_list: bare None in list skipped");
   }
   // unmatched double quote rejected (passes bracket check)
   {
@@ -281,6 +282,45 @@ int main() {
     bool ok = parse_ha_list(R"(['Warm\xa0White'])", out);
     check(ok && out.size() == 1, "parse_ha_list: hex escape accepted");
   }
+  // empty items are skipped
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['', '?', 'Pulse?Fast']", out);
+    check(ok && out.size() == 2, "parse_ha_list: empty items skipped");
+  }
+  // raw tab allowed inside quoted item
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a\tb']", out);
+    check(ok && out.size() == 1 && out[0] == std::string("a\tb"),
+          "parse_ha_list: raw tab allowed");
+  }
+  // truncate: 15 valid + malformed tail -> 15
+  {
+    std::string list = "[";
+    for (int i = 0; i < 15; ++i) {
+      if (i) list += ",";
+      list += "'a'";
+    }
+    list += ",foo";
+    list += "]";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out, 15, 256, true);
+    check(ok && out.size() == 15, "parse_ha_list: truncate 15 + malformed tail");
+  }
+  // truncate: 15 valid + doubled comma tail -> 15
+  {
+    std::string list = "[";
+    for (int i = 0; i < 15; ++i) {
+      if (i) list += ",";
+      list += "'a'";
+    }
+    list += ",,";
+    list += "]";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out, 15, 256, true);
+    check(ok && out.size() == 15, "parse_ha_list: truncate 15 + doubled comma tail");
+  }
   // truncate policy: 16 valid items -> first 15 kept
   {
     std::string list = "[";
@@ -296,7 +336,7 @@ int main() {
   // truncate policy: malformed 5th still fails closed
   {
     std::vector<std::string> out;
-    bool ok = parse_ha_list("['a','b','c','d','']", out, 15, 256, true);
+    bool ok = parse_ha_list("['a','b','c','d',foo]", out, 15, 256, true);
     check(!ok && out.empty(), "parse_ha_list: truncate malformed 5th fails closed");
   }
   // raw control char inside quoted item rejected (LF)

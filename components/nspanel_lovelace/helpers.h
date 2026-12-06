@@ -476,10 +476,11 @@ inline size_t utf8_scalar_size(const StringT &s, size_t pos) {
 
 // Bounded parser for HA Python-repr list attributes. Accepts quoted strings with
 // escapes, enum members <Enum.X: 'value'> (stored as value), and empty/None/
-// none/[] as empty success. Rejects malformed input, empty items, and invalid
-// UTF-8 without partial commit. Bounded to max_items items and max_item_bytes
-// per item. An empty decoded item (including a bare None inside a list) is
-// rejected rather than silently dropped.
+// none/[] as empty success. Rejects malformed input and invalid UTF-8 without
+// partial commit. Empty decoded items (including a bare None inside a list) are
+// skipped rather than failing the whole list. Bounded to max_items items and
+// max_item_bytes per item. Raw C0 control bytes are rejected except raw tab
+// (0x09); escaped sequences such as \\n and \\t remain allowed.
 //
 // truncate: when true, a list with more than max_items items keeps the first
 // max_items and ignores the rest (success); when false (default), excess items
@@ -538,9 +539,11 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
       } else {
         size_t scalar_len = utf8_scalar_size(inner, idx);
         if (scalar_len == 0) return false;
-        // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items.
-        // Escaped sequences such as \\n remain allowed via the escape path above.
-        if (scalar_len == 1 && static_cast<unsigned char>(inner[idx]) < 0x20) return false;
+        // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items,
+        // except raw tab (0x09) which is allowed. Escaped sequences such as
+        // \\n and \\t remain allowed via the escape path above.
+        if (scalar_len == 1 && static_cast<unsigned char>(inner[idx]) < 0x20 &&
+            inner[idx] != '\t') return false;
         for (size_t k = 0; k < scalar_len; ++k) bytes[k] = inner[idx + k];
         length = scalar_len;
         idx += scalar_len;
@@ -575,17 +578,14 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
   while (i < inner.size()) {
     skipws();
     if (i >= inner.size()) break;
+    if (truncate && item_count >= max_items) break;
     if (inner[i] == ',') {
       if (expect_item) return false; // leading or doubled comma
       ++i;
       expect_item = true;
       continue;
     }
-    if (item_count >= max_items) {
-      if (truncate) break;
-      return false;
-    }
-    ++item_count;
+    if (!truncate && item_count >= max_items) return false;
 
     StrT item;
     if (inner[i] == '<') {
@@ -650,8 +650,11 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
     }
 
     if (item.size() > max_item_bytes) return false;
-    if (item.empty()) return false; // fail-closed on empty items
-    result.push_back(std::move(item));
+    if (!item.empty()) {
+      ++item_count;
+      result.push_back(std::move(item));
+    }
+    // Empty decoded items (including bare None inside a list) are skipped.
     expect_item = false;
 
     skipws();
