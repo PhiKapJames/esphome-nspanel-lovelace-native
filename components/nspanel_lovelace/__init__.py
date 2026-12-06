@@ -927,7 +927,7 @@ def cpp_string_map(items: dict[str, str]) -> str:
     )
     return f"std::map<std::string, std::string>{{{entries}}}"
 
-def gen_card_entities(entities_config, card_class: cg.MockObjClass, card_variable: cg.MockObjClass, entity_type: cg.MockObjClass, ctx: CodegenContext):
+def gen_card_entities(entities_config, card_class: cg.MockObjClass, card_variable: cg.MockObjClass, entity_type: cg.MockObjClass, ctx: CodegenContext, allow_itext_name: bool = False):
     for i, entity_config in enumerate(entities_config):
         variable_name = card_variable.__str__() + "_item_" + str(i + 1)
         entity_class = cg.global_ns.class_(variable_name)
@@ -942,10 +942,9 @@ def gen_card_entities(entities_config, card_class: cg.MockObjClass, card_variabl
 
         entity_id = ctx.entity(entity_config.get(CONF_ENTITY_ID))
         display_name = entity_config.get(CONF_CARD_ENTITIES_NAME, None)
-        # if display_name != None:
-        #     entity_class = cg.new_Pvariable(variable_name, entity_config[CONF_CARD_ENTITIES_ID], entity_config[CONF_CARD_ENTITIES_NAME])
-        # else:
-        #     entity_class = cg.new_Pvariable(variable_name, entity_config[CONF_CARD_ENTITIES_ID])
+        if (display_name is None and allow_itext_name
+                and str(entity_config.get(CONF_ENTITY_ID, "")).startswith("iText.")):
+            display_name = str(entity_config.get(CONF_ENTITY_ID, "")).split(".", 1)[1]
         cg.add(cg.RawExpression(
             f"auto {variable_name} = "
             f"{make_shared.template(entity_type).__call__(ctx.new_uuid(), entity_id, display_name)}"))
@@ -1317,7 +1316,8 @@ def emit_cards(nspanel, config, ctx, screensaver_uuid) -> None:
                 page_info[2], 
                 card_class, 
                 page_info[3],
-                ctx)
+                ctx,
+                allow_itext_name=card_config[CONF_CARD_TYPE] in (CARD_GRID, CARD_GRID2))
 
         cg.add(cg.RawStatement("}"))
 

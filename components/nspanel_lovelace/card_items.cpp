@@ -234,13 +234,17 @@ void EntitiesCardEntityItem::state_lock_fn(StatefulPageItem *me) {
 void EntitiesCardEntityItem::state_weather_fn(StatefulPageItem *me) {
   StatefulPageItem::state_weather_fn(me);
   auto me_ = static_cast<EntitiesCardEntityItem*>(me);
-  auto temperature = me_->get_attribute(
-    ha_attr_type::temperature, "0");
-  auto temperature_unit = me_->get_attribute(
-    ha_attr_type::temperature_unit,
-    Configuration::get_temperature_unit_str().c_str());
-  
-  me_->value_.assign(temperature).append(temperature_unit);
+  const auto temperature = me_->get_attribute(ha_attr_type::temperature);
+  const auto temperature_unit = me_->get_attribute(ha_attr_type::temperature_unit);
+
+  me_->value_.clear();
+  if (temperature.empty()) return;
+  me_->value_.assign(temperature.c_str(), temperature.size());
+  if (temperature_unit.empty()) {
+    me_->value_.append(Configuration::get_temperature_unit_str());
+  } else {
+    me_->value_.append(temperature_unit.c_str(), temperature_unit.size());
+  }
 }
 
 void EntitiesCardEntityItem::state_sun_fn(StatefulPageItem *me) {

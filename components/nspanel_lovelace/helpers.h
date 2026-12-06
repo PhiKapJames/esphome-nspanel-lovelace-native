@@ -203,13 +203,6 @@ inline double scale_value(double val, std::array<double, 2> scale_from, std::arr
       (scale_to[1] - scale_to[0]) + scale_to[0];
 }
 
-inline bool contains_value(const std::vector<std::string> &array, const char *value) {
-  for (auto& item : array) {
-    if (item == value) return true;
-  }
-  return false;
-}
-
 template<typename StringT>
 inline bool contains_value(const StringT &str, const char *value) {
   return str.find(value, 0) != StringT::npos;
@@ -267,40 +260,6 @@ inline size_t find_nth_of(char delimiter, uint16_t count, const std::string &str
   } while (pos != std::string::npos && idx < count);
 
   return pos;
-}
-
-// Takes the string representation of a Python array (enums, strings etc) and extracts the 
-// values to a new string separated by delimiter.
-// todo: remove this when esphome starts sending properly formatted array strings
-inline std::string convert_python_arr_str(const std::string &str, const char delimiter = ',') {
-  if (str.empty()) return str;
-  if (str[0] != '[' || str.length() < 3) return str;
-  size_t pos_start = 0, pos_end = pos_start;
-  bool escape = false;
-  std::string tmp;
-  const char quote = str[1] == '"' ? '"' : '\'';
-  do {
-    if (!escape) {
-      pos_start = str.find(quote, pos_end + 1);
-    }
-    if (pos_start == std::string::npos) {
-      if (!tmp.empty() && tmp.back() == delimiter) tmp.pop_back();
-      break;
-    }
-    pos_end = str.find(quote, (pos_end > pos_start ? pos_end : pos_start) + 1);
-    if (pos_end == std::string::npos) break;
-    // ignore empty entries
-    if (pos_end - pos_start - 1 == 0) continue;
-    // skip escape characters
-    if (str.at(pos_end-1) == '\\') {
-      escape = true;
-      pos_end++;
-      continue;
-    }
-    if (escape) escape = false;
-    tmp.append(str.substr(pos_start + 1, pos_end - pos_start - 1)).append(1, delimiter);
-  } while (true);
-  return tmp.empty() ? str : tmp;
 }
 
 inline std::string to_string(const std::vector<std::string> &array, 
@@ -427,8 +386,42 @@ inline bool slider_to_color_temp_kelvin(const StringT &min_value, const StringT 
   return true;
 }
 
+// Python str repr uses fixed-width hex escapes for non-printable scalars.
+// Mirrors the decoder in entity.cpp so the host parser can exercise it.
+inline bool decode_ha_list_escape(const std::string &value, size_t &pos, size_t digits, char *bytes, size_t &length) {
+  if (value.size() - pos < digits) return false;
+  uint32_t scalar = 0;
+  for (size_t i = 0; i < digits; ++i) {
+    const char c = value[pos++];
+    unsigned digit;
+    if (c >= '0' && c <= '9') digit = c - '0';
+    else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+    else return false;
+    scalar = (scalar << 4) | digit;
+  }
+  if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return false;
+  // Reject C0 control bytes from hex escapes except tab/LF/CR (named escapes
+  // \\t/\\n/\\r remain allowed via the named-escape path).
+  if (scalar < 0x20 && scalar != 0x09 && scalar != 0x0A && scalar != 0x0D) return false;
+  if (scalar >= 0x7F && scalar <= 0x9F) return false;
+  if (scalar < 0x80) {
+    bytes[0] = static_cast<char>(scalar);
+    length = 1;
+    return true;
+  }
+  const unsigned tail = scalar < 0x800 ? 1 : scalar < 0x10000 ? 2 : 3;
+  const unsigned prefix = tail == 1 ? 0xc0 : tail == 2 ? 0xe0 : 0xf0;
+  length = tail + 1;
+  bytes[0] = static_cast<char>(prefix | (scalar >> (6 * tail)));
+  for (unsigned i = tail; i > 0; --i)
+    bytes[tail - i + 1] = static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f));
+  return true;
+}
+
 // Return the length of one well-formed UTF-8 scalar, or zero on invalid input.
-inline size_t utf8_scalar_size(const std::string &s, size_t pos) {
+template<typename StringT = std::string>
+inline size_t utf8_scalar_size(const StringT &s, size_t pos) {
   if (pos >= s.size()) return 0;
   const auto lead = static_cast<unsigned char>(s[pos]);
   if (lead < 0x80) return 1;
@@ -442,6 +435,218 @@ inline size_t utf8_scalar_size(const std::string &s, size_t pos) {
     if ((static_cast<unsigned char>(s[pos + i]) & 0xc0) != 0x80) return 0;
   }
   return len;
+}
+
+// Bounded parser for HA Python-repr list attributes. Accepts quoted strings with
+// escapes, enum members <Enum.X: 'value'> (stored as value), and empty/None/
+// none/[] as empty success. Rejects malformed input and invalid UTF-8 without
+// partial commit. Empty decoded items (including a bare None inside a list) are
+// skipped rather than failing the whole list. Bounded to max_items items and
+// max_item_bytes per item. Raw C0 control bytes are rejected except raw tab
+// (0x09); escaped sequences such as \\n and \\t remain allowed.
+//
+// truncate: when true, a list with more than max_items items keeps the first
+// max_items and ignores the rest (success); when false (default), excess items
+// fail closed. Malformed input among the kept items always fails closed.
+template<typename OutVec = std::vector<std::string>>
+inline bool parse_ha_list(const std::string &value, OutVec &out,
+                          size_t max_items = 15, size_t max_item_bytes = 256,
+                          bool truncate = false) {
+  using StrT = typename OutVec::value_type;
+  out.clear();
+  size_t first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return true; // empty/whitespace
+  size_t last = value.find_last_not_of(" \t\r\n");
+  std::string trimmed = value.substr(first, last - first + 1);
+  if (trimmed.empty() || trimmed == "None" || trimmed == "none") return true;
+  if (trimmed.front() != '[' || trimmed.back() != ']') return false;
+  std::string inner = trimmed.substr(1, trimmed.size() - 2);
+
+  auto valid_utf8 = [](const auto &s) -> bool {
+    size_t p = 0;
+    while (p < s.size()) {
+      size_t len = utf8_scalar_size(s, p);
+      if (len == 0) return false;
+      p += len;
+    }
+    return true;
+  };
+
+  auto parse_quoted = [&](size_t &idx, StrT &result) -> bool {
+    if (idx >= inner.size() || (inner[idx] != '\'' && inner[idx] != '"')) return false;
+    char quote = inner[idx];
+    idx++;
+    StrT decoded;
+    while (idx < inner.size() && inner[idx] != quote) {
+      char c = inner[idx];
+      char bytes[4];
+      size_t length = 1;
+      if (c == '\\') {
+        idx++;
+        if (idx >= inner.size()) return false;
+        char e = inner[idx];
+        if (e == 'x' || e == 'u' || e == 'U') {
+          size_t digits = (e == 'x') ? 2 : (e == 'u') ? 4 : 8;
+          idx++;
+          if (!decode_ha_list_escape(inner, idx, digits, bytes, length)) return false;
+        } else {
+          idx++;
+          if (e == 'n') bytes[0] = '\n';
+          else if (e == 'r') bytes[0] = '\r';
+          else if (e == 't') bytes[0] = '\t';
+          else if (e == '\\' || e == '\'' || e == '"') bytes[0] = e;
+          else return false;
+        }
+      } else {
+        size_t scalar_len = utf8_scalar_size(inner, idx);
+        if (scalar_len == 0) return false;
+        // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items,
+        // except raw tab (0x09) which is allowed. Escaped sequences such as
+        // \\n and \\t remain allowed via the escape path above.
+        if (scalar_len == 1) {
+          unsigned char b = static_cast<unsigned char>(inner[idx]);
+          if ((b < 0x20 && b != '\t') || (b >= 0x7F && b <= 0x9F)) return false;
+        }
+        for (size_t k = 0; k < scalar_len; ++k) bytes[k] = inner[idx + k];
+        length = scalar_len;
+        idx += scalar_len;
+      }
+      if (decoded.size() + length > max_item_bytes) {
+        if (truncate) {
+          // Skip the rest of this quoted item and drop it (truncate mode).
+          while (idx < inner.size() && inner[idx] != quote) {
+            if (inner[idx] == '\\') { idx++; if (idx < inner.size()) idx++; }
+            else {
+              size_t sl = utf8_scalar_size(inner, idx);
+              idx += (sl == 0) ? 1 : sl;
+            }
+          }
+          if (idx >= inner.size()) return false;
+          idx++; // consume closing quote
+          result.clear();
+          return true;
+        }
+        return false;
+      }
+      decoded.append(bytes, length);
+    }
+    if (idx >= inner.size()) return false; // no closing quote
+    idx++; // consume closing quote
+    if (!valid_utf8(decoded)) return false;
+    result = std::move(decoded);
+    return true;
+  };
+
+  OutVec result;
+  size_t i = 0;
+  auto skipws = [&]() {
+    while (i < inner.size() && (inner[i] == ' ' || inner[i] == '\t' ||
+                                 inner[i] == '\r' || inner[i] == '\n'))
+      ++i;
+  };
+
+  skipws();
+  if (i >= inner.size()) {
+    out = std::move(result);
+    return true;
+  }
+
+  size_t item_count = 0;
+  bool expect_item = true;
+  while (i < inner.size()) {
+    skipws();
+    if (i >= inner.size()) break;
+    if (truncate && item_count >= max_items) break;
+    if (inner[i] == ',') {
+      if (expect_item) return false; // leading or doubled comma
+      ++i;
+      expect_item = true;
+      continue;
+    }
+    if (!truncate && item_count >= max_items) return false;
+
+    StrT item;
+    if (inner[i] == '<') {
+      size_t colon = inner.find(':', i);
+      if (colon == std::string::npos) return false;
+      // No '>' or quote may appear before the colon.
+      for (size_t k = i + 1; k < colon; ++k) {
+        if (inner[k] == '>' || inner[k] == '\'' || inner[k] == '"') return false;
+      }
+      std::string prefix = inner.substr(i + 1, colon - i - 1);
+      // trim
+      size_t pf = prefix.find_first_not_of(" \t\r\n");
+      size_t pl = prefix.find_last_not_of(" \t\r\n");
+      if (pf == std::string::npos) return false;
+      prefix = prefix.substr(pf, pl - pf + 1);
+      // validate prefix shape: [A-Za-z_][A-Za-z0-9_.]*
+      if (prefix.empty() || !( (prefix[0] >= 'A' && prefix[0] <= 'Z') ||
+                                (prefix[0] >= 'a' && prefix[0] <= 'z') ||
+                                prefix[0] == '_' )) return false;
+      for (size_t k = 1; k < prefix.size(); ++k) {
+        char c = prefix[k];
+        if (!( (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '.' )) return false;
+      }
+      size_t i2 = colon + 1;
+      while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
+                                    inner[i2] == '\r' || inner[i2] == '\n'))
+        ++i2;
+      if (i2 >= inner.size()) return false;
+      StrT val;
+      if (!parse_quoted(i2, val)) return false;
+      while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
+                                    inner[i2] == '\r' || inner[i2] == '\n'))
+        ++i2;
+      if (i2 >= inner.size() || inner[i2] != '>') return false;
+      ++i2; // consume >
+      i = i2;
+      item = std::move(val);
+    } else if (inner[i] == '\'' || inner[i] == '"') {
+      StrT val;
+      if (!parse_quoted(i, val)) return false;
+      item = std::move(val);
+    } else {
+      // bare None/none token -> decodes to empty, skipped below
+      if (inner.compare(i, 4, "None") == 0) {
+        size_t j = i + 4;
+        if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||
+            inner[j] == '\t' || inner[j] == '\r' || inner[j] == '\n') {
+          i = j;
+          item.clear();
+        } else return false;
+      } else if (inner.compare(i, 4, "none") == 0) {
+        size_t j = i + 4;
+        if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||
+            inner[j] == '\t' || inner[j] == '\r' || inner[j] == '\n') {
+          i = j;
+          item.clear();
+        } else return false;
+      } else {
+        return false;
+      }
+    }
+
+    if (item.size() > max_item_bytes) return false;
+    if (!item.empty()) {
+      ++item_count;
+      result.push_back(std::move(item));
+    }
+    // Empty decoded items (including bare None inside a list) are skipped.
+    expect_item = false;
+
+    skipws();
+    if (i >= inner.size()) break;
+    if (inner[i] == ',') {
+      ++i;
+      expect_item = true;
+      continue;
+    }
+    return false;
+  }
+
+  out = std::move(result);
+  return true;
 }
 
 template<typename StringT = std::string>
@@ -493,6 +698,13 @@ template<typename T> using psram_vector = std::vector<T, PSRAMAllocator<T>>;
 using psram_string = std::string;
 template<typename T> using psram_vector = std::vector<T>;
 #endif
+
+inline bool contains_value(const psram_vector<psram_string> &array, const char *value) {
+  for (const auto &item : array) {
+    if (item == value) return true;
+  }
+  return false;
+}
 
 // Redacts an entered PIN/code from the raw incoming TFT trace. Only the
 // buttonPress2 event shape carries a typed code, as the 5th field of

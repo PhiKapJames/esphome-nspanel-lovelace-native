@@ -437,6 +437,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     this->parent_->load_settings();
   }
 
+
   if (successful) {
     // The display finishes writing and restarts by itself after the last block.
     // Cutting its power here leaves it showing "System data ERROR!".
@@ -479,6 +480,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
     this->soft_reset_display();
   }
+
   return successful;
 }
 

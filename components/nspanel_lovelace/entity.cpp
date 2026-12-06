@@ -1,4 +1,10 @@
 #include "entity.h"
+#if __has_include("esphome/core/log.h")
+#include "esphome/core/log.h"
+#endif
+#ifndef ESP_LOGW
+#define ESP_LOGW(...) ((void)0)
+#endif
 
 #include <algorithm>
 
@@ -101,12 +107,10 @@ void Entity::set_entity_id(const std::string &entity_id) {
   }
 
   // extract the text from iText entities
-  // todo: remove this after creating a StaticTextItem
-  if (this->is_type(entity_type::itext)) {
-    auto pos = this->entity_id_.rfind('.', strlen(entity_type::itext) + 1);
-    if (pos != std::string::npos && pos < this->entity_id_.length()) {
-      this->set_state(this->entity_id_.substr(pos + 1));
-    }
+  // iText renders as text via its pseudo-entity; no separate item needed
+  if (this->is_type(entity_type::itext) &&
+      this->entity_id_.size() >= strlen("iText.")) {
+    this->set_state(this->entity_id_.substr(strlen("iText.")));
   }
 }
 
@@ -145,136 +149,30 @@ void Entity::set_state(const std::string &state) {
 }
 
 bool Entity::has_attribute(ha_attr_type attr) const {
+  if (attr == ha_attr_type::effect_list) return !effects_.empty();
+  if (attr == ha_attr_type::source_list || attr == ha_attr_type::options) return !selection_options_.empty();
+  if (attr == ha_attr_type::supported_color_modes) return !supported_color_modes_.empty();
+  if (attr == ha_attr_type::preset_modes) return !preset_modes_.empty();
+  if (attr == ha_attr_type::swing_modes) return !swing_modes_.empty();
+  if (attr == ha_attr_type::fan_modes) return !fan_modes_.empty();
+  if (attr == ha_attr_type::hvac_modes) return !hvac_modes_.empty();
   return !attributes_[static_cast<size_t>(attr)].empty();
 }
 
-static bool valid_effect_utf8(const std::string &effect) {
-  for (size_t pos = 0; pos < effect.size();) {
-    const auto len = utf8_scalar_size(effect, pos);
-    if (len == 0) return false;
-    pos += len;
-  }
-  return true;
-}
-
-// Python str repr uses fixed-width hex escapes for non-printable scalars.
-static bool decode_effect_escape(const std::string &value, size_t &pos, size_t digits, char *bytes, size_t &length) {
-  if (value.size() - pos < digits) return false;
-  uint32_t scalar = 0;
-  for (size_t i = 0; i < digits; ++i) {
-    const char c = value[pos++];
-    unsigned digit;
-    if (c >= '0' && c <= '9') digit = c - '0';
-    else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-    else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-    else return false;
-    scalar = (scalar << 4) | digit;
-  }
-  if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return false;
-  if (scalar < 0x80) {
-    bytes[0] = static_cast<char>(scalar);
-    length = 1;
-    return true;
-  }
-  const unsigned tail = scalar < 0x800 ? 1 : scalar < 0x10000 ? 2 : 3;
-  const unsigned prefix = tail == 1 ? 0xc0 : tail == 2 ? 0xe0 : 0xf0;
-  length = tail + 1;
-  bytes[0] = static_cast<char>(prefix | (scalar >> (6 * tail)));
-  for (unsigned i = tail; i > 0; --i)
-    bytes[tail - i + 1] = static_cast<char>(0x80 | ((scalar >> (6 * (i - 1))) & 0x3f));
-  return true;
-}
-
-// Selection actions retain at most 15 complete 256-byte values (3840 bytes).
-static constexpr size_t max_selection_bytes = 256;
-
-static void append_selection_bytes(std::string &entry, const char *bytes, size_t length, bool &skipped) {
-  if (skipped) return;
-  if (length > max_selection_bytes - entry.size()) {
-    skipped = true;
-    entry.clear();
-    return;
-  }
-  entry.append(bytes, length);
-}
-
-// Quoted effect names can contain commas; keep their boundaries until rendering.
-static std::vector<std::string> parse_effects(const std::string &value, bool bounded = false) {
-  constexpr size_t max_effects = 15;
-  std::vector<std::string> effects;
-  if (value.empty() || value == "None" || value == "none") return effects;
-  if (value.front() != '[') {
-    if (!bounded) {
-      split_str(',', value, effects);
-      if (!std::all_of(effects.begin(), effects.end(), valid_effect_utf8)) return {};
-      if (effects.size() > max_effects) effects.resize(max_effects);
-      return effects;
-    }
-    size_t start = 0;
-    while (start < value.size()) {
-      size_t end = value.find(',', start);
-      if (end == std::string::npos) end = value.size();
-      const size_t length = end - start;
-      if (length && length <= max_selection_bytes && effects.size() < max_effects) {
-        std::string entry(value, start, length);
-        if (!valid_effect_utf8(entry)) return {};
-        effects.push_back(std::move(entry));
-      }
-      start = end + 1;
-    }
-    return effects;
-  }
-  size_t pos = value.find_first_not_of(" \t\r\n", 1);
-  while (pos != std::string::npos) {
-    const char quote = value[pos++];
-    if (quote == ']') return value.find_first_not_of(" \t\r\n", pos) == std::string::npos ? effects : std::vector<std::string>{};
-    if (quote != '\'' && quote != '"') return {};
-    std::string effect;
-    bool skipped = bounded && effects.size() >= max_effects;
-    while (pos < value.size() && value[pos] != quote) {
-      char c = value[pos++];
-      char bytes[4];
-      size_t length = 1;
-      if (c == '\n' || c == '\r') return {};
-      if (c == '\\' && pos < value.size()) {
-        c = value[pos++];
-        if (c == 'x' || c == 'u' || c == 'U') {
-          if (!decode_effect_escape(value, pos, c == 'x' ? 2 : c == 'u' ? 4 : 8, bytes, length)) return {};
-        } else {
-          if (c == 'n') c = '\n';
-          else if (c == 'r') c = '\r';
-          else if (c == 't') c = '\t';
-          else if (c != '\\' && c != '\'' && c != '"') return {};
-          bytes[0] = c;
-        }
-      } else if (bounded) {
-        length = utf8_scalar_size(value, pos - 1);
-        if (length == 0) return {};
-        for (size_t i = 0; i < length; ++i) bytes[i] = value[pos - 1 + i];
-        pos += length - 1;
-      } else {
-        bytes[0] = c;
-      }
-      if (bounded) append_selection_bytes(effect, bytes, length, skipped);
-      else effect.append(bytes, length);
-    }
-    if (pos == value.size() || (!skipped && !valid_effect_utf8(effect))) return {};
-    if (!skipped && !effect.empty() && effects.size() < max_effects) effects.push_back(std::move(effect));
-    pos = value.find_first_not_of(" \t\r\n", pos + 1);
-    if (pos == std::string::npos || (value[pos] != ',' && value[pos] != ']')) return {};
-    if (value[pos] == ',') pos = value.find_first_not_of(" \t\r\n", pos + 1);
-  }
-  return {};
-}
-
 void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
-  if (attr == ha_attr_type::effect_list) effects_ = parse_effects(value);
+  auto &slot = attributes_[static_cast<size_t>(attr)];
+  if (attr == ha_attr_type::effect_list) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) { effects_ = std::move(parsed); slot.clear(); }
+    else { effects_.clear(); slot.clear(); ESP_LOGW("nspanel_lovelace", "effect_list parse failed; non-standard sender?"); }
+  }
   const bool selection_list =
       (attr == ha_attr_type::options && (is_type(entity_type::select) || is_type(entity_type::input_select))) ||
       (attr == ha_attr_type::source_list && is_type(entity_type::media_player));
-  auto &slot = attributes_[static_cast<size_t>(attr)];
   if (selection_list) {
-    selection_options_ = parse_effects(value, true);
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) selection_options_ = std::move(parsed);
+    else selection_options_.clear();
     slot.clear();
     if (value.empty() || value == "None" || value == "none" || this->enable_notifications_)
       this->notify_attribute_change(attr, slot);
@@ -282,6 +180,12 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
   }
   if (value.empty() || value == "None" || value == "none") {
     slot.clear();
+    if (attr == ha_attr_type::supported_color_modes) supported_color_modes_.clear();
+    else if (attr == ha_attr_type::preset_modes) preset_modes_.clear();
+    else if (attr == ha_attr_type::swing_modes) swing_modes_.clear();
+    else if (attr == ha_attr_type::fan_modes) fan_modes_.clear();
+    else if (attr == ha_attr_type::hvac_modes) hvac_modes_.clear();
+    else if (attr == ha_attr_type::effect_list) effects_.clear();
     this->notify_attribute_change(attr, slot);
     return;
   }
@@ -298,19 +202,41 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
       slot.clear();
     else
       slot.assign(std::to_string(kelvin).c_str());
-  } else if (attr == ha_attr_type::supported_color_modes ||
-      attr == ha_attr_type::preset_modes ||
-      attr == ha_attr_type::swing_modes ||
-      attr == ha_attr_type::fan_modes ||
-      attr == ha_attr_type::hvac_modes ||
-      // todo: this list can contain any value (including ones with commas),
-      //       convert_python_arr_str does not support this scenario!
-      attr == ha_attr_type::source_list ||
+  } else if (attr == ha_attr_type::supported_color_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) supported_color_modes_ = std::move(parsed);
+    else supported_color_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::preset_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) preset_modes_ = std::move(parsed);
+    else preset_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::swing_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) swing_modes_ = std::move(parsed);
+    else swing_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::fan_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) fan_modes_ = std::move(parsed);
+    else fan_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::hvac_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) hvac_modes_ = std::move(parsed);
+    else hvac_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::effect_list) {
+    slot.clear();
+  } else if (attr == ha_attr_type::source_list ||
       attr == ha_attr_type::options) {
-    // todo: remove this when esphome starts sending properly formatted array strings
-    auto converted = convert_python_arr_str(value);
-    slot.assign(converted.c_str(), converted.size());
-    slot.shrink_to_fit();
+    psram_vector<psram_string> parsed;
+    if (!parse_ha_list(value, parsed, 15, 256, true)) {
+      slot.clear();
+    } else {
+      slot.clear();
+    }
   } else {
     slot.assign(value.c_str(), value.size());
   }

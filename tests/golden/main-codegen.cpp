@@ -667,7 +667,7 @@ void setup() {
   nspanel_card_1->add_item(nspanel_card_1_item_3);
   auto nspanel_card_1_item_4 = std::make_shared<nspanel_lovelace::DeleteItem>(nspanel_lovelace::page_type::cardGrid);
   nspanel_card_1->add_item(nspanel_card_1_item_4);
-  auto nspanel_card_1_item_5 = std::make_shared<nspanel_lovelace::GridCardEntityItem>("14", nspanel_e3);
+  auto nspanel_card_1_item_5 = std::make_shared<nspanel_lovelace::GridCardEntityItem>("14", nspanel_e3, "Hello");
   nspanel_card_1->add_item(nspanel_card_1_item_5);
   }
   {
