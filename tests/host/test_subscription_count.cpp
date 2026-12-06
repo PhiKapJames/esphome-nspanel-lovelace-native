@@ -22,11 +22,11 @@ static void test_subscription_count() {
   panel.set_weather_entity_id("weather.test");
   panel.setup();
 
-  // 8 light + 3 sensor + 2 select + 3 weather = 16 total
-  check(NSPanelLovelace::ha_subscription_count == 16,
+  // 8 light + 3 sensor + 2 select + 4 weather (3 + forecast) = 17 total
+  check(NSPanelLovelace::ha_subscription_count == 17,
         "ha_subscription_count reset and counted all paths");
-  // plain state calls: 3 weather + 3 entity state = 6
-  check(api::CustomAPIDevice::host_subscribe_homeassistant_state_calls == 6,
+  // plain state calls: 4 weather + 3 entity state = 7
+  check(api::CustomAPIDevice::host_subscribe_homeassistant_state_calls == 7,
         "recorded plain subscribe calls");
   // attr subscriptions recorded via APIServer map: 7 + 2 + 1 = 10
   check(server.subscriptions.size() == 10,

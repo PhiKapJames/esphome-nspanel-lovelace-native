@@ -179,6 +179,7 @@ protected:
   size_t heap_after_setup_{0};
   size_t psram_free_before_setup_{0};
   size_t psram_free_after_setup_{0};
+  uint32_t subcount_last_log_ms_{0};
 
   void init_display_(int baud_rate);
 #ifdef USE_NSPANEL_TFT_UPLOAD

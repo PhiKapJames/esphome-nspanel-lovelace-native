@@ -1,6 +1,7 @@
 #include <algorithm>
 // Real panel methods, with ESPHome services and display output replaced by host fixtures.
 #include <cinttypes>
+#include <cstring>
 #include <cstdarg>
 #include <cstdio>
 #include <ctime>
@@ -17,6 +18,7 @@
 #define ESP_LOGD(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGV(...) ((void)0)
+#define ESP_LOGI(...) ((void)0)
 #define GPIO_NUM_4 4
 #define pdMS_TO_TICKS(n) (n)
 inline void gpio_set_level(int, int) {}
@@ -26,7 +28,29 @@ namespace esphome {
 using std::optional;
 using std::to_string;
 using StringRef = std::string;
-struct ESPPreferenceObject {};
+struct ESPPreferenceObject {
+  bool *loaded{nullptr};
+  void *data{nullptr};
+  size_t len{0};
+  template<typename T> bool load(T *dest) {
+    if (loaded != nullptr && !*loaded) return false;
+    if (data != nullptr && len == sizeof(T)) { memcpy(dest, data, sizeof(T)); return true; }
+    return loaded != nullptr ? *loaded : false;
+  }
+  template<typename T> bool save(T *src) {
+    if (data != nullptr && len == sizeof(T)) memcpy(data, src, sizeof(T));
+    return true;
+  }
+};
+struct ESPPreferences {
+  bool loaded{false};
+  uint8_t stored[64]{};
+  template<typename T> ESPPreferenceObject make_preference(uint32_t) {
+    return ESPPreferenceObject{&loaded, stored, sizeof(T)};
+  }
+};
+static ESPPreferences host_prefs;
+static ESPPreferences *global_preferences = &host_prefs;
 struct ESPTime {
   time_t timestamp = 0;
   bool is_valid() const { return timestamp != 0; }
@@ -70,7 +94,9 @@ struct UARTDevice {
 uint32_t host_millis = 0;
 uint32_t millis() { return host_millis; }
 namespace api {
-struct CustomAPIDevice {};
+struct CustomAPIDevice {
+  template<class... Args> void subscribe_homeassistant_state(Args&&...) {}
+};
 struct APIServer {
   template<class... Args> void subscribe_home_assistant_state(Args&&...) {}
 };
@@ -118,7 +144,7 @@ static std::vector<std::string> display;
 void NSPanelLovelace::setup() {}
 void NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); }
 void NSPanelLovelace::dump_config() {}
-void NSPanelLovelace::set_display_dim(uint8_t, uint8_t) {}
+
 void NSPanelLovelace::update_datetime(datetime_mode, const char *, const char *) {}
 void NSPanelLovelace::render_page_(render_page_option) {}
 void NSPanelLovelace::render_current_page_() { display.emplace_back("current page"); }

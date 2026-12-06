@@ -248,9 +248,9 @@ void NSPanelLovelace::on_entity_state_update_(const std::string &, StringRef) {}
 #ifdef HOST_REAL_PAGES
 #include "host_pages.inc"
 #else
-bool NSPanelLovelace::render_page_batch_(Page *page, bool) { if (!page) return false; page_mgr_.find_page(page->get_uuid(), true); popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); return true; }
-bool NSPanelLovelace::render_item_update_() { display.emplace_back("tile update"); return true; }
-bool NSPanelLovelace::render_item_update_(Page *, bool) { display.emplace_back("tile update"); return true; }
+// (no render_page_batch_ in this baseline)
+void NSPanelLovelace::render_item_update_() {}
+void NSPanelLovelace::render_item_update_(Page *) {}
 void NSPanelLovelace::render_page_(render_page_option) {}
 void NSPanelLovelace::render_current_page_() { popup_page_current_uuid_.clear(); popup_is_input_select_ = false; display.emplace_back("current page"); }
 #endif
@@ -270,20 +270,8 @@ void NSPanelLovelace::render_climate_detail_update_(StatefulPageItem *) {}
 #define ESP_LOGVV(...) ((void)0)
 #include "host_queue.inc"
 #else
-void NSPanelLovelace::dismiss_screensaver_notification_() {}
-bool NSPanelLovelace::send_display_command(const std::string &command) { command_buffer_ = command; return send_buffered_command_(); }
-bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands, bool) { for (const auto &command : commands) display.push_back(command); return true; }
-void NSPanelLovelace::retire_sleep_commands_(bool) {}
-bool NSPanelLovelace::send_buffered_command_(bool, bool, bool, bool unlock_clear, bool) {
-  if (unlock_clear) { command_buffer_.clear(); display.emplace_back("tile update"); return true; }
-  if (!command_buffer_.empty()) { display.push_back(command_buffer_); command_buffer_.clear(); }
-  return true;
-}
-void NSPanelLovelace::process_display_command_queue_() {
-  if (command_buffer_.empty()) return;
-  display.push_back(command_buffer_);
-  command_buffer_.clear();
-}
+void NSPanelLovelace::send_display_command(const std::string &command) { command_buffer_ = command; }
+void NSPanelLovelace::process_display_command_queue_() {}
 #endif
 void NSPanelLovelace::call_ha_service_(const std::string &action, const Data &data, const Data &templates) {
   calls.push_back({action, data, templates});
@@ -311,24 +299,7 @@ struct Panel : NSPanelLovelace {
     return wire;
   }
   void run_timeout(const char *name = "btnpr") {
-    auto pending = timeouts.extract(name);
-    if (!pending.empty()) pending.mapped()();
     loop();
-  }
-#ifndef HOST_REAL_QUEUE
-  void submit_fixture_picker(const std::string &uuid, Entity *entity) {
-    submitted_picker_entity_ = entity;
-    submitted_picker_page_ = page_mgr_.current_page();
-    submitted_picker_timeout_generation_ = timeout_generation_;
-    submitted_picker_uuid_ = uuid;
-    submitted_picker_options_ = entity->is_type(entity_type::light) ? entity->get_effects() : entity->get_selection_options();
-    submitted_picker_invalid_ = false;
-    submitted_popup_known_ = true;
-  }
-#endif
-  auto debounce_state() const {
-    return std::make_tuple(button_press_timeout_set_, button_press_uuid_, button_press_type_, button_press_value_,
-                           timeouts.count("btnpr"));
   }
   void frame(const std::string &payload) {
     feed(encode(payload));

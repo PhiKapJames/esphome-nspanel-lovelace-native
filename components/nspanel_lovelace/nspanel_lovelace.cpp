@@ -125,7 +125,7 @@ void NSPanelLovelace::setup() {
         this->weather_entity_id_, to_string(ha_attr_type::temperature_unit));
 
     #ifndef USE_NSPANEL_WEATHER_SERVICE
-        this->subscribe_homeassistant_state(
+        this->subscribe_homeassistant_state_counted(
             &NSPanelLovelace::on_weather_forecast_update_,
             this->weather_entity_id_, to_string(ha_attr_type::forecast));
     #endif
@@ -343,6 +343,14 @@ void NSPanelLovelace::setup() {
   this->heap_after_setup_ = esp_get_free_heap_size();
   this->psram_free_after_setup_ = psram_available() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
 #endif
+  ESP_LOGI("subcount", "\tSubscriptions: count:%d heap_before:%zu heap_after:%zu psram_free_before:%zu psram_free_after:%zu entities:%zu",
+      ha_subscription_count,
+      this->heap_before_setup_,
+      this->heap_after_setup_,
+      this->psram_free_before_setup_,
+      this->psram_free_after_setup_,
+      this->entities_.size());
+  this->subcount_last_log_ms_ = millis();
   this->set_timeout(1000, [this]() {
     // The display isn't reset when ESP is reset (on ota update etc.)
     // so we need to simulate the display 'startup' instead
@@ -406,6 +414,18 @@ void NSPanelLovelace::loop() {
   // Throttle command processing to avoid flooding the display with commands
   if ((millis() - this->command_last_sent_) > COMMAND_COOLDOWN) {
     this->process_display_command_queue_();
+  }
+
+  // Bounded diagnostic counter log (diag branch only): at most every 60 s.
+  if (millis() - this->subcount_last_log_ms_ >= 60000) {
+    this->subcount_last_log_ms_ = millis();
+    ESP_LOGI("subcount", "\tSubscriptions: count:%d heap_before:%zu heap_after:%zu psram_free_before:%zu psram_free_after:%zu entities:%zu",
+        ha_subscription_count,
+        this->heap_before_setup_,
+        this->heap_after_setup_,
+        this->psram_free_before_setup_,
+        this->psram_free_after_setup_,
+        this->entities_.size());
   }
 }
 
