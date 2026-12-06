@@ -304,6 +304,10 @@ public:
    * If the upload fails for any reason, a power cycle of the display and re-upload will be needed
    */
   bool upload_tft(const std::string &url);
+  bool tft_upload_in_progress() const { return this->is_updating_; }
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  void loop_hardened_upload_();
+#endif
   /// True when the last upload ended without a confirmed display startup message.
   bool tft_startup_unconfirmed() const { return this->tft_startup_unconfirmed_; }
   /// Clear the startup-unconfirmed latch. Use only to start an explicit new

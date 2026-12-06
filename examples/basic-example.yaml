@@ -89,6 +89,13 @@ script:
                   - lambda: |-
                       if (!id(nspanel).upload_tft(url))
                         ESP_LOGW("tft_upload", "TFT upload attempt failed");
+                  - wait_until:
+                      condition:
+                        lambda: 'return !id(nspanel).tft_upload_in_progress();'
+                      # Above the hardened session's worst case: 300 s overall
+                      # deadline plus the 180 s startup window (~8 min total),
+                      # so an attempt is never cut off by the wait itself.
+                      timeout: 9min
                   - delay: 3s
                 else:
                   - lambda: |-

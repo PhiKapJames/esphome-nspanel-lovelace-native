@@ -31,6 +31,7 @@ enum class DisplayBeginStatus { READY, PENDING, FAILED };
 //   SubmitStatus submit(const UploadRequest &);
 //   TakeStatus take(UploadResult &);
 //   DisplayBeginStatus display_begin(uint32_t total);  // nonblocking; may return PENDING
+//   bool handshake_sent() const;         // the whmi-wris command was written
 //   bool display_send(uint32_t offset, const uint8_t *data, uint32_t len);
 //   void display_abort();
 //   bool reply_complete() const;          // explicit reply-window-complete boundary
@@ -39,7 +40,7 @@ enum class DisplayBeginStatus { READY, PENDING, FAILED };
 template <typename Transport> class HardenedUploadSession {
  public:
   explicit HardenedUploadSession(Transport &t, uint64_t overall_deadline_ms = 300000,
-                                 uint64_t startup_deadline_ms = 30000, uint32_t max_resumes = 1)
+                                 uint64_t startup_deadline_ms = 180000, uint32_t max_resumes = 1)
       : t_(t), overall_deadline_ms_(overall_deadline_ms), startup_deadline_ms_(startup_deadline_ms),
         max_resumes_(max_resumes) {}
 
@@ -94,6 +95,7 @@ template <typename Transport> class HardenedUploadSession {
 
   HardenedUploadSessionState state() const { return this->state_; }
   bool confirmed() const { return this->state_ == HardenedUploadSessionState::CONFIRMED; }
+  bool display_started() const { return this->display_started_; }
 
  private:
   static constexpr uint8_t kReadCap = 16;
@@ -189,13 +191,17 @@ template <typename Transport> class HardenedUploadSession {
       this->pending_offset_ = 0;
       this->pending_len_ = out.length;
       this->pending_data_.assign(out.data.begin(), out.data.begin() + out.length);
+      this->t_.display_wake();
       const auto begin = this->t_.display_begin(this->total_);
       if (begin == DisplayBeginStatus::FAILED) {
         this->fail_(false);
         return;
       }
-      this->display_started_ = true;
+      // PENDING can mean the wake settle has not elapsed yet, before anything
+      // is written; only an actually written handshake counts as addressed.
+      this->display_started_ = this->t_.handshake_sent();
       if (begin == DisplayBeginStatus::PENDING) {
+        this->pending_deadline_ = this->deadline_;
         this->state_ = HardenedUploadSessionState::WAITING_HANDSHAKE;
         return;
       }
@@ -234,11 +240,12 @@ template <typename Transport> class HardenedUploadSession {
 
   void step_handshake_(uint64_t /*now*/) {
     const auto begin = this->t_.display_begin(this->total_);
-    if (begin == DisplayBeginStatus::PENDING) return;
     if (begin == DisplayBeginStatus::FAILED) {
       this->fail_(this->display_started_);
       return;
     }
+    this->display_started_ = this->t_.handshake_sent();
+    if (begin == DisplayBeginStatus::PENDING) return;
     // READY: send the already-staged first block (owned until ready)
     if (this->pending_offset_ >= this->total_ || this->pending_len_ == 0 ||
         this->pending_len_ > this->total_ - this->pending_offset_ ||
@@ -265,15 +272,15 @@ template <typename Transport> class HardenedUploadSession {
       this->fail_(true);
       return;
     }
-    if (!this->t_.reply_complete()) {
-      return;  // collect fragments while window is open
-    }
-    // True boundary: drain any remaining bytes available now, then classify.
-    // (drain_reply_bytes_ already drained up to cap; if more were available we failed above)
-    if (more_available) {
+    if (this->t_.failed()) {
       this->fail_(true);
       return;
     }
+    if (!this->t_.reply_complete()) {
+      return;  // collect fragments while window is open
+    }
+    // True boundary: drain_reply_bytes_ already read everything available
+    // (it fails closed when the cap leaves bytes unread), so classify now.
     const auto reply = this->collector_.classify(this->sent_offset_, this->sent_len_, this->total_, this->max_resumes_ - this->resumes_used_);
     if (reply.status == UploadReplyStatus::INVALID) {
       this->fail_(true);
@@ -287,6 +294,9 @@ template <typename Transport> class HardenedUploadSession {
       }
       this->startup_ = UploadStartupCollector{};
       this->startup_deadline_ = this->t_.now_ms() + this->startup_deadline_ms_;
+      // The startup window is its own budget: a nearly exhausted overall
+      // deadline must not truncate it.
+      if (this->deadline_ < this->startup_deadline_) this->deadline_ = this->startup_deadline_;
       this->pending_deadline_ = this->startup_deadline_;
       this->state_ = HardenedUploadSessionState::WAITING_STARTUP;
       return;

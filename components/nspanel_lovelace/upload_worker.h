@@ -1,6 +1,7 @@
 #pragma once
 // Standalone hardened TFT upload worker handoff (opt-in, not wired into the
-// production uploader). A single request may be in flight at a time: a caller
+// production uploader). Resident worker stack/buffers and session buffers are a
+// bounded firmware-lifetime cost. A single request may be in flight at a time: a caller
 // submits it, a resident worker claims it exactly once, fetches without holding
 // the lock (owning the request and staging buffer exclusively), then publishes a
 // result exactly once. Every caller entry point takes the mutex with zero wait
