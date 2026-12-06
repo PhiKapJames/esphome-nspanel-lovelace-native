@@ -1214,7 +1214,7 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
   if (item == nullptr) return;
 
   auto entity = item->get_entity();
-  auto &supported_modes = entity->get_attribute(ha_attr_type::supported_color_modes);
+  const auto &supported_modes = entity->get_supported_color_modes();
   bool enable_color_wheel = entity->is_state(entity_state::on) &&
       (contains_value(supported_modes, ha_attr_color_mode::xy) || 
       contains_value(supported_modes, ha_attr_color_mode::hs) ||
@@ -1416,24 +1416,31 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
   };
 
   for (auto mt : mode_types) {
-    auto &supported_modes = entity->get_attribute(mt);
-    if (supported_modes.empty()) continue;
-    
+    const psram_vector<psram_string> *modes_ptr = nullptr;
+    if (mt == ha_attr_type::preset_modes) modes_ptr = &entity->get_preset_modes();
+    else if (mt == ha_attr_type::swing_modes) modes_ptr = &entity->get_swing_modes();
+    else if (mt == ha_attr_type::fan_modes) modes_ptr = &entity->get_fan_modes();
+    if (modes_ptr == nullptr || modes_ptr->empty()) continue;
+    const auto &modes = *modes_ptr;
+
     std::string mode_res;
-    if (mt == ha_attr_type::preset_modes) {
-      mode_res.reserve(supported_modes.size());
-      size_t pos_start = std::string::npos, pos_end = pos_start;
-      do {
-        pos_end = supported_modes.find(',', pos_start + 1);
-        mode_res.append(
-          get_translation(
-            supported_modes.substr(pos_start + 1, pos_end - pos_start - 1)));
-        if (pos_end != std::string::npos) mode_res.append(1, '?');
-        pos_start = pos_end;
-      } while (pos_start != std::string::npos);
-    } else {
-      mode_res = supported_modes;
-      replace_all(mode_res, ',', '?');
+    for (size_t i = 0; i < modes.size(); ++i) {
+      if (i) mode_res.append(1, '?');
+      std::string item;
+      if (mt == ha_attr_type::preset_modes) item = get_translation(modes[i]);
+      else item.assign(modes[i].data(), modes[i].size());
+      // sanitize per-item: '?'/'~'/control -> '_'
+      std::string sanitized;
+      sanitized.reserve(item.size());
+      for (size_t pos = 0; pos < item.size();) {
+        const auto len = utf8_scalar_size(item, pos);
+        if (len == 0) { ++pos; continue; }
+        const char c = item[pos];
+        if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127)) sanitized += '_';
+        else sanitized.append(item, pos, len);
+        pos += len;
+      }
+      mode_res.append(sanitized);
     }
     std::string mode_type = to_string(mt);
     mode_type.pop_back();
@@ -1512,8 +1519,22 @@ void NSPanelLovelace::render_fan_detail_update_(StatefulPageItem *item) {
   auto speed = item->get_attribute(ha_attr_type::percentage);
   auto percentage_step = item->get_attribute(ha_attr_type::percentage_step);
   auto preset_mode = item->get_attribute(ha_attr_type::preset_mode);
-  auto preset_modes = item->get_attribute(ha_attr_type::preset_modes);
-  if (!preset_modes.empty()) replace_all(preset_modes, ',', '?');
+  psram_string preset_modes;
+  const auto &pmodes = item->get_entity()->get_preset_modes();
+  for (size_t i = 0; i < pmodes.size(); ++i) {
+    if (i) preset_modes += '?';
+    std::string item(pmodes[i].data(), pmodes[i].size());
+    std::string sanitized;
+    for (size_t pos = 0; pos < item.size();) {
+      const auto len = utf8_scalar_size(item, pos);
+      if (len == 0) { ++pos; continue; }
+      const char c = item[pos];
+      if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127)) sanitized += '_';
+      else sanitized.append(item, pos, len);
+      pos += len;
+    }
+    preset_modes.append(sanitized.data(), sanitized.size());
+  }
 
   uint8_t speed_max = 100;
   if (!percentage_step.empty()) {
@@ -2074,14 +2095,16 @@ std::string NSPanelLovelace::get_mode_from_index_(const std::string &entity_id, 
                                                    const std::string &value) {
   auto entity = this->get_entity_(entity_id);
   if (entity == nullptr) return {};
-  auto &modes_str = entity->get_attribute(attr_type);
-  if (modes_str.empty()) return {};
-  std::vector<std::string> modes;
-  split_str(',', modes_str, modes);
+  const psram_vector<psram_string> *modes_ptr = nullptr;
+  if (attr_type == ha_attr_type::preset_modes) modes_ptr = &entity->get_preset_modes();
+  else if (attr_type == ha_attr_type::swing_modes) modes_ptr = &entity->get_swing_modes();
+  else if (attr_type == ha_attr_type::fan_modes) modes_ptr = &entity->get_fan_modes();
+  else if (attr_type == ha_attr_type::hvac_modes) modes_ptr = &entity->get_hvac_modes();
+  if (modes_ptr == nullptr || modes_ptr->empty()) return {};
   int index = 0;
   if (!str_to_int(value, index) || index < 0 ||
-      static_cast<size_t>(index) >= modes.size()) return {};
-  return modes[static_cast<size_t>(index)];
+      static_cast<size_t>(index) >= modes_ptr->size()) return {};
+  return std::string(modes_ptr->at(static_cast<size_t>(index)));
 }
 
 void NSPanelLovelace::process_button_press_(

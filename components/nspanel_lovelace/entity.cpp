@@ -145,6 +145,11 @@ void Entity::set_state(const std::string &state) {
 }
 
 bool Entity::has_attribute(ha_attr_type attr) const {
+  if (attr == ha_attr_type::supported_color_modes) return !supported_color_modes_.empty();
+  if (attr == ha_attr_type::preset_modes) return !preset_modes_.empty();
+  if (attr == ha_attr_type::swing_modes) return !swing_modes_.empty();
+  if (attr == ha_attr_type::fan_modes) return !fan_modes_.empty();
+  if (attr == ha_attr_type::hvac_modes) return !hvac_modes_.empty();
   return !attributes_[static_cast<size_t>(attr)].empty();
 }
 
@@ -169,6 +174,12 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
   }
   if (value.empty() || value == "None" || value == "none") {
     slot.clear();
+    if (attr == ha_attr_type::supported_color_modes) supported_color_modes_.clear();
+    else if (attr == ha_attr_type::preset_modes) preset_modes_.clear();
+    else if (attr == ha_attr_type::swing_modes) swing_modes_.clear();
+    else if (attr == ha_attr_type::fan_modes) fan_modes_.clear();
+    else if (attr == ha_attr_type::hvac_modes) hvac_modes_.clear();
+    else if (attr == ha_attr_type::effect_list) effects_.clear();
     this->notify_attribute_change(attr, slot);
     return;
   }
@@ -185,19 +196,40 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
       slot.clear();
     else
       slot.assign(std::to_string(kelvin).c_str());
-  } else if (attr == ha_attr_type::supported_color_modes ||
-      attr == ha_attr_type::preset_modes ||
-      attr == ha_attr_type::swing_modes ||
-      attr == ha_attr_type::fan_modes ||
-      attr == ha_attr_type::hvac_modes ||
-      // todo: this list can contain any value (including ones with commas),
-      //       convert_python_arr_str does not support this scenario!
-      attr == ha_attr_type::source_list ||
+  } else if (attr == ha_attr_type::supported_color_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) supported_color_modes_ = std::move(parsed);
+    else supported_color_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::preset_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) preset_modes_ = std::move(parsed);
+    else preset_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::swing_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) swing_modes_ = std::move(parsed);
+    else swing_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::fan_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) fan_modes_ = std::move(parsed);
+    else fan_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::hvac_modes) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) hvac_modes_ = std::move(parsed);
+    else hvac_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::source_list ||
       attr == ha_attr_type::options) {
-    // todo: remove this when esphome starts sending properly formatted array strings
-    auto converted = convert_python_arr_str(value);
-    slot.assign(converted.c_str(), converted.size());
-    slot.shrink_to_fit();
+    psram_vector<psram_string> parsed;
+    if (!parse_ha_list(value, parsed, 15, 256, true)) {
+      slot.clear();
+    } else {
+      slot.assign(value.c_str(), value.size());
+      slot.shrink_to_fit();
+    }
   } else {
     slot.assign(value.c_str(), value.size());
   }

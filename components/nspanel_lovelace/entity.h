@@ -70,6 +70,11 @@ public:
   void set_attribute(ha_attr_type attr, const std::string &value);
   const psram_vector<psram_string> &get_effects() const { return effects_; }
   const psram_vector<psram_string> &get_selection_options() const { return selection_options_; }
+  const psram_vector<psram_string> &get_supported_color_modes() const { return supported_color_modes_; }
+  const psram_vector<psram_string> &get_preset_modes() const { return preset_modes_; }
+  const psram_vector<psram_string> &get_swing_modes() const { return swing_modes_; }
+  const psram_vector<psram_string> &get_fan_modes() const { return fan_modes_; }
+  const psram_vector<psram_string> &get_hvac_modes() const { return hvac_modes_; }
 
   void set_ha_service(const std::string &service,
                       const std::map<std::string, std::string> &data,
@@ -81,6 +86,11 @@ public:
 protected:
   psram_vector<psram_string> effects_;
   psram_vector<psram_string> selection_options_;
+  psram_vector<psram_string> supported_color_modes_;
+  psram_vector<psram_string> preset_modes_;
+  psram_vector<psram_string> swing_modes_;
+  psram_vector<psram_string> fan_modes_;
+  psram_vector<psram_string> hvac_modes_;
   std::string entity_id_;
   const char *type_ = nullptr;
   bool type_overridden_ = false;

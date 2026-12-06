@@ -203,13 +203,6 @@ inline double scale_value(double val, std::array<double, 2> scale_from, std::arr
       (scale_to[1] - scale_to[0]) + scale_to[0];
 }
 
-inline bool contains_value(const std::vector<std::string> &array, const char *value) {
-  for (auto& item : array) {
-    if (item == value) return true;
-  }
-  return false;
-}
-
 template<typename StringT>
 inline bool contains_value(const StringT &str, const char *value) {
   return str.find(value, 0) != StringT::npos;
@@ -267,40 +260,6 @@ inline size_t find_nth_of(char delimiter, uint16_t count, const std::string &str
   } while (pos != std::string::npos && idx < count);
 
   return pos;
-}
-
-// Takes the string representation of a Python array (enums, strings etc) and extracts the 
-// values to a new string separated by delimiter.
-// todo: remove this when esphome starts sending properly formatted array strings
-inline std::string convert_python_arr_str(const std::string &str, const char delimiter = ',') {
-  if (str.empty()) return str;
-  if (str[0] != '[' || str.length() < 3) return str;
-  size_t pos_start = 0, pos_end = pos_start;
-  bool escape = false;
-  std::string tmp;
-  const char quote = str[1] == '"' ? '"' : '\'';
-  do {
-    if (!escape) {
-      pos_start = str.find(quote, pos_end + 1);
-    }
-    if (pos_start == std::string::npos) {
-      if (!tmp.empty() && tmp.back() == delimiter) tmp.pop_back();
-      break;
-    }
-    pos_end = str.find(quote, (pos_end > pos_start ? pos_end : pos_start) + 1);
-    if (pos_end == std::string::npos) break;
-    // ignore empty entries
-    if (pos_end - pos_start - 1 == 0) continue;
-    // skip escape characters
-    if (str.at(pos_end-1) == '\\') {
-      escape = true;
-      pos_end++;
-      continue;
-    }
-    if (escape) escape = false;
-    tmp.append(str.substr(pos_start + 1, pos_end - pos_start - 1)).append(1, delimiter);
-  } while (true);
-  return tmp.empty() ? str : tmp;
 }
 
 inline std::string to_string(const std::vector<std::string> &array, 
@@ -718,6 +677,13 @@ template<typename T> using psram_vector = std::vector<T, PSRAMAllocator<T>>;
 using psram_string = std::string;
 template<typename T> using psram_vector = std::vector<T>;
 #endif
+
+inline bool contains_value(const psram_vector<psram_string> &array, const char *value) {
+  for (const auto &item : array) {
+    if (item == value) return true;
+  }
+  return false;
+}
 
 // Redacts an entered PIN/code from the raw incoming TFT trace. Only the
 // buttonPress2 event shape carries a typed code, as the 5th field of
