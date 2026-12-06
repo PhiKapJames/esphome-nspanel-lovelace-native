@@ -8,7 +8,7 @@ out = Path(sys.argv[2])
 header = (component / 'nspanel_lovelace.h').read_text()
 (out / 'host_panel.h').write_text(re.sub(r'^#include ["<](?:esphome/|driver/|esp_http_client\.h)[^\n]*\n', '', header, flags=re.M))
 source = (component / 'nspanel_lovelace.cpp').read_text()
-methods = '''NSPanelLovelace loop observe_picker_connection_ on_entity_attribute_update_ create_entity on_page_item_added_callback set_display_timeout process_data_ process_command_
+methods = '''NSPanelLovelace loop observe_picker_connection_ on_entity_state_update_ on_entity_attribute_update_ create_entity on_page_item_added_callback set_display_timeout process_data_ process_command_
 retry_lifecycle_screensaver_ render_popup_page_ render_popup_page_update_ render_cover_detail_update_ render_timer_detail_update_ render_fan_detail_update_ render_light_detail_update_ render_input_select_detail_update_
 try_replace_uuid_with_entity_id_ get_mode_from_index_ get_current_page_item_ process_button_press_ get_page_item_
 get_entity_ call_ha_service_ set_display_dim set_display_active_dim set_display_inactive_dim restore_state_ save_state_'''.split()
@@ -16,8 +16,7 @@ get_entity_ call_ha_service_ set_display_dim set_display_active_dim set_display_
 # rendering and expiry. apply_weather_forecast consumes ArduinoJson and is
 # only extracted when the caller passes 'yes' as argv[3] (the JSON-gated
 # leg in run.sh); the fixture forward-declares JsonObjectConst otherwise.
-methods += '''send_weather_update_command_ on_weather_state_update_ on_weather_temperature_update_
- on_weather_temperature_unit_update_ log_weather_forecast_diagnostic_ check_weather_forecast_
+methods += '''send_weather_update_command_ log_weather_forecast_diagnostic_ check_weather_forecast_
  clear_weather_forecast_ handle_weather_forecast_error weather_today_date_key_
  weather_forecast_slots_full_ observe_weather_restart_ha_ weather_stall_restart_ready_ check_weather_forecast_stall_
  publish_weather_slots_ expire_weather_slots_ init_weather_forecast_slots'''.split()

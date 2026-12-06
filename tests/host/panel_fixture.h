@@ -163,13 +163,16 @@ bool is_connected() { ++connectivity_checks; return connected; }
 #endif
 namespace api {
 struct CustomAPIDevice {
-  template<class... Args> void subscribe_homeassistant_state(Args&&...) {}
+  template<typename Ret, typename Class, typename... Args>
+  void subscribe_homeassistant_state(Ret (Class::*callback)(Args...), const std::string &entity_id);
 };
 struct APIServer {
   bool state_subscribed = false;
   std::map<std::pair<std::string, std::string>, std::function<void(StringRef)>> subscriptions;
+  std::vector<std::pair<std::string, std::string>> subscription_calls;
   void subscribe_home_assistant_state(const std::string &entity, optional<std::string> attribute,
                                       std::function<void(StringRef)> callback) {
+    subscription_calls.push_back({entity, attribute.value_or("")});
     subscriptions[{entity, attribute.value_or("")}] = std::move(callback);
   }
   void deliver(const std::string &entity, const std::string &attribute, const std::string &value) {
@@ -179,6 +182,15 @@ struct APIServer {
   bool is_connected_with_state_subscription() const { return state_subscribed; }
 };
 APIServer *global_api_server = nullptr;
+
+template<typename Ret, typename Class, typename... Args>
+void CustomAPIDevice::subscribe_homeassistant_state(Ret (Class::*callback)(Args...), const std::string &entity_id) {
+  if (!global_api_server) return;
+  auto f = [this, callback, entity_id](std::string value) {
+    (static_cast<Class *>(this)->*callback)(entity_id, value);
+  };
+  global_api_server->subscribe_home_assistant_state(entity_id, std::optional<std::string>(), std::move(f));
+}
 }
 namespace api {
 // Stub of esphome::api::HomeAssistantServiceCallAction<>: only play() is
@@ -222,6 +234,7 @@ namespace ArduinoJson { class JsonObjectConst; }
 #endif
 
 #include "host_panel.h"
+
 #include "card_items.h"
 #include "cards.h"
 #include "pages.h"
@@ -240,7 +253,6 @@ void NSPanelLovelace::setup() {}
 #else
 void NSPanelLovelace::setup_time_() {}
 void NSPanelLovelace::process_command(const std::string &command) { process_command_(command); }
-void NSPanelLovelace::on_entity_state_update_(const std::string &, StringRef) {}
 #endif
 #ifdef HOST_REAL_PAGES
 #include "host_pages.inc"
