@@ -20,9 +20,34 @@
 #include "esphome/core/log.h"
 #include "esphome/components/network/util.h"
 
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+#include "upload_session.h"
+#include "upload_uart_transport.h"
+#include "upload_worker_idf.h"
+#include <esp_timer.h>
+#endif
+
 namespace esphome {
 namespace nspanel_lovelace {
 static const char *const TAG = "nspanel_lovelace_upload";
+
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+namespace {
+struct HardenedUploadUartSeam {
+  esphome::uart::UARTComponent *uart;
+  uint64_t now_ms() const { return static_cast<uint64_t>(esp_timer_get_time()) / 1000ULL; }
+  bool read_byte(uint8_t &b) { return uart->read_byte(&b); }
+  void write_array(const uint8_t *data, size_t len) { uart->write_array(data, len); }
+  void write_str(const char *str) { uart->write_str(str); }
+  void flush() { uart->flush(); }
+  uint32_t get_baud_rate() const { return uart->get_baud_rate(); }
+  void set_baud_rate(uint32_t baud) { uart->set_baud_rate(baud); uart->load_settings(); }
+};
+HardenedUploadUartSeam *s_hardened_uart_seam = nullptr;
+HardenedUploadUartTransport<HardenedUploadUartSeam> *s_hardened_uart_transport = nullptr;
+HardenedUploadSession<HardenedUploadUartTransport<HardenedUploadUartSeam>> *s_hardened_upload_session = nullptr;
+}  // namespace
+#endif
 
 int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start) {
   if (this->tft_size_ < 4096 || range_start >= this->tft_size_) {
@@ -207,11 +232,29 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   }
 
 #ifdef NSPANEL_TFT_UPLOAD_HARDENED
-  // Hardened transfer is not wired yet. Fail closed with no diagnostic fetch and
-  // no display/baud/queue mutation; do not fall through to legacy.
-  ESP_LOGE(TAG, "Hardened TFT upload is not wired; refusing to mutate display");
-  (void) url;
-  return false;
+  upload_worker_init();
+  if (s_hardened_uart_seam) {
+    delete s_hardened_upload_session;
+    s_hardened_upload_session = nullptr;
+    delete s_hardened_uart_transport;
+    s_hardened_uart_transport = nullptr;
+    delete s_hardened_uart_seam;
+    s_hardened_uart_seam = nullptr;
+  }
+  s_hardened_uart_seam = new HardenedUploadUartSeam{this->parent_};
+  s_hardened_uart_transport = new HardenedUploadUartTransport<HardenedUploadUartSeam>(*s_hardened_uart_seam, this->update_baud_rate_);
+  s_hardened_upload_session = new HardenedUploadSession<HardenedUploadUartTransport<HardenedUploadUartSeam>>(*s_hardened_uart_transport, 300000, 30000, 1);
+  this->is_updating_ = true;
+  if (!s_hardened_upload_session->begin(url, 0, 5000)) {
+    ESP_LOGE(TAG, "Hardened TFT upload staging failed");
+    delete s_hardened_upload_session; s_hardened_upload_session = nullptr;
+    delete s_hardened_uart_transport; s_hardened_uart_transport = nullptr;
+    delete s_hardened_uart_seam; s_hardened_uart_seam = nullptr;
+    this->is_updating_ = false;
+    return false;
+  }
+  ESP_LOGI(TAG, "Hardened TFT upload started (opt-in)");
+  return true;
 #else
   this->is_updating_ = true;
   // Start each attempt from the first-block probe so the retry script is deterministic
@@ -482,6 +525,30 @@ bool NSPanelLovelace::upload_end_(bool successful) {
 
   return successful;
 }
+
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+void NSPanelLovelace::loop_hardened_upload_() {
+  if (!s_hardened_upload_session) return;
+  s_hardened_upload_session->step();
+  const auto state = s_hardened_upload_session->state();
+  if (state == HardenedUploadSessionState::CONFIRMED) {
+    ESP_LOGI(TAG, "Hardened TFT upload confirmed by display startup");
+    this->tft_startup_unconfirmed_ = false;
+    delete s_hardened_upload_session; s_hardened_upload_session = nullptr;
+    delete s_hardened_uart_transport; s_hardened_uart_transport = nullptr;
+    delete s_hardened_uart_seam; s_hardened_uart_seam = nullptr;
+    this->is_updating_ = false;
+    App.safe_reboot();
+  } else if (state == HardenedUploadSessionState::FAILED) {
+    ESP_LOGE(TAG, "Hardened TFT upload failed");
+    this->tft_startup_unconfirmed_ = true;
+    delete s_hardened_upload_session; s_hardened_upload_session = nullptr;
+    delete s_hardened_uart_transport; s_hardened_uart_transport = nullptr;
+    delete s_hardened_uart_seam; s_hardened_uart_seam = nullptr;
+    this->is_updating_ = false;
+  }
+}
+#endif
 
 }  // namespace nspanel_lovelace
 }  // namespace esphome

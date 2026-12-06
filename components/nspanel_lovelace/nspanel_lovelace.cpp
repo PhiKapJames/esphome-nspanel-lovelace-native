@@ -367,6 +367,12 @@ void NSPanelLovelace::loop() {
   this->observe_weather_restart_ha_();
 #endif
 #ifdef USE_NSPANEL_TFT_UPLOAD
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  if (this->is_updating_) {
+    this->loop_hardened_upload_();
+    return;
+  }
+#endif
   if (this->is_updating_ || this->reparse_mode_) {
     return;
   }

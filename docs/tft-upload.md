@@ -20,9 +20,13 @@ The [basic example](../examples/basic-example.yaml) tries the upload up to **3 t
 
 An interrupted upload can leave the display blank until it is flashed again. Recovery after an unconfirmed startup is a fresh `upload_tft` call: it clears the latch and, in the [basic example](../examples/basic-example.yaml), power-cycles the display before the first attempt, so wait out the ~3-minute write window before calling it and do not toggle Screen Power separately.
 
-## Hardened upload (experimental, opt-in)
+## Hardened upload (available, opt-in)
 
-`tft_upload_hardened: true` is unfinished and experimental. Do not use it to flash a display: the hardened HTTP adapter is not wired into the upload path, and its safety checks are not established end to end.
+`tft_upload_hardened: true` enables the hardened transfer path. It is opt-in and not the default; leave it unset (or `false`) for the legacy uploader.
+
+The hardened path uses a fixed-length reply boundary derived from physical capture: `0x05` is a one-byte ACK and `0x08` is a five-byte resume frame (`0x08` + 4 little-endian offset bytes). No external reply-boundary signal and no UART-empty/timing inference is used. After a payload, at most three optional `0xFF` bytes may be drained as terminators; any extra or non-`0xFF` byte is invalid. The final ACK opens the startup window immediately, and the display's startup event must be confirmed before any reboot; a display that may still be writing is never power-cycled.
+
+Remaining limits: forced-interruption capture was not reproduced, so an interruption mid-write is not covered; coalesced startup bytes are assumed to follow the final ACK. Physical UART timing and restart behaviour remain unverified on hardware.
 
 ## Build variants
 
