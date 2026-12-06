@@ -115,13 +115,13 @@ void NSPanelLovelace::setup() {
         entity_id, to_string(ha_attr_type::color_mode));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::min_mireds));
+        entity_id, to_string(ha_attr_type::min_color_temp_kelvin));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::max_mireds));
+        entity_id, to_string(ha_attr_type::max_color_temp_kelvin));
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
-        entity_id, to_string(ha_attr_type::color_temp));
+        entity_id, to_string(ha_attr_type::color_temp_kelvin));
       // need to subscribe to brightness to know if brightness is supported
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_, 
@@ -253,6 +253,9 @@ void NSPanelLovelace::setup() {
           &NSPanelLovelace::on_entity_attribute_update_, 
           entity_id, to_string(ha_attr_type::shuffle));
       this->subscribe_homeassistant_state_attr(
+          &NSPanelLovelace::on_entity_attribute_update_,
+          entity_id, to_string(ha_attr_type::source));
+      this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_, 
           entity_id, to_string(ha_attr_type::source_list));
     }
@@ -322,7 +325,41 @@ void NSPanelLovelace::setup() {
   });
 }
 
+bool NSPanelLovelace::observe_picker_connection_() {
+  // Aggregate subscription status cannot detect an unobserved loss or identify the subscribed client.
+  if (api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription()) return true;
+  ++this->button_press_connection_generation_;
+  if (this->button_press_timeout_set_ && this->button_press_ha_) {
+    this->cancel_timeout("btnpr");
+    this->button_press_timeout_set_ = false;
+    this->button_press_type_.clear();
+  }
+  if (this->submitted_picker_entity_ != nullptr && this->submitted_picker_page_ != nullptr) {
+    if (this->submitted_picker_page_ == this->page_mgr_.current_page()) {
+      this->picker_restore_pending_ = this->submitted_picker_page_;
+      this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+      this->picker_restore_timeout_generation_ = this->submitted_picker_timeout_generation_;
+    }
+    this->submitted_picker_page_ = nullptr;
+  }
+  this->picker_connection_lost_ = true;
+  this->fresh_picker_lists_.clear();
+  this->submitted_picker_invalid_ = true;
+  const auto queued = this->command_queue_.size();
+  this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &frame) { return frame.picker_entity != nullptr; }), this->command_queue_.end());
+  if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
+  if (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+      this->button_press_type_ == button_type::modeMediaPlayer || this->button_press_type_ == button_type::modeLight) {
+    this->cancel_timeout("btnpr");
+    this->button_press_timeout_set_ = false;
+    this->button_press_type_.clear();
+  }
+  return false;
+}
+
 void NSPanelLovelace::loop() {
+  this->observe_picker_connection_();
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   this->observe_weather_restart_ha_();
 #endif
@@ -331,15 +368,6 @@ void NSPanelLovelace::loop() {
     return;
   }
 #endif
-  if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
-      millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
-    // Hand the final dim and sleepReached event to the TFT. Keep the configured
-    // timeout so a touch during the hand-off can re-arm the full idle period.
-    this->esp_sleep_handoff_pending_ = true;
-    this->command_buffer_.assign("timeout").append(1, SEPARATOR)
-      .append(esphome::to_string(1));
-    this->send_buffered_command_();
-  }
 #ifdef USE_NSPANEL_NATIVE_WEATHER
   this->check_weather_forecast_();
   this->check_weather_forecast_stall_();
@@ -374,16 +402,82 @@ void NSPanelLovelace::loop() {
   }
   if (received && !this->buffer_.empty()) this->rx_last_byte_ms_ = millis();
 
-  if (this->force_current_page_update_) {
-    this->force_current_page_update_ = false;
-    ESP_LOGD(TAG, "Render HA update");
-    if (this->popup_page_current_uuid_.empty()) {
-      this->render_item_update_();
-    } else {
-      this->render_popup_page_update_(this->get_current_page_item_(this->popup_page_current_uuid_),
-                                      false, this->popup_is_input_select_);
+  // Resolve the full RX drain before retrying a cancellation or expiry.
+  if (this->picker_restore_pending_ != nullptr) {
+    const bool superseded = this->picker_restore_pending_ != this->page_mgr_.current_page() ||
+        std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [](const DisplayCommand &frame) {
+          return frame.popup_transition && frame.picker_entity == nullptr;
+        });
+    const bool picker_waiting = std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &frame) { return frame.popup_transition && frame.picker_entity != nullptr; });
+    if (superseded) {
+      this->picker_restore_pending_ = nullptr;
+    } else if (!this->lifecycle_screensaver_due_ && !picker_waiting &&
+               this->picker_restore_checked_revision_ != this->display_queue_revision_) {
+      this->picker_restore_checked_revision_ = this->display_queue_revision_;
+      const bool preserve_timeout = this->direct_timeout_pending_ ||
+          this->timeout_generation_ != this->picker_restore_timeout_generation_;
+      if (this->render_page_batch_(this->picker_restore_pending_, preserve_timeout)) this->picker_restore_pending_ = nullptr;
     }
   }
+  if (this->direct_timeout_pending_) this->set_display_timeout(this->direct_timeout_value_);
+  if (this->esp_sleep_cancel_pending_) {
+    this->command_buffer_ = "timeout~0";
+    if (this->send_buffered_command_(false, true)) {
+      this->esp_sleep_cancel_pending_ = false;
+      this->esp_sleep_handoff_pending_ = false;
+    }
+  }
+  if (this->esp_sleep_timeout_ms_ != 0 && !this->esp_sleep_handoff_pending_ &&
+      millis() - this->esp_sleep_start_ms_ >= this->esp_sleep_timeout_ms_) {
+    // Hand the final dim and sleepReached event to the TFT. Keep the configured
+    // timeout so a touch during the hand-off can re-arm the full idle period.
+    this->command_buffer_ = "timeout~1";
+    this->esp_sleep_handoff_pending_ = this->send_buffered_command_(false, true);
+  }
+
+  if (this->dim_pending_) this->set_display_dim();
+  if (this->unlock_clear_pending_) {
+    auto page = this->page_mgr_.current_page();
+    if (page && page->is_type(page_type::cardUnlock)) {
+      page->render(this->command_buffer_);
+      this->unlock_clear_pending_ = !this->send_buffered_command_(false, false, false, true);
+    } else {
+      this->unlock_clear_pending_ = false;
+    }
+  }
+
+  if (this->force_current_page_update_ && this->force_update_checked_revision_ != this->display_queue_revision_) {
+    this->force_update_checked_revision_ = this->display_queue_revision_;
+    ESP_LOGD(TAG, "Render HA update");
+    bool admitted = false;
+    if (this->popup_page_current_uuid_.empty()) {
+      admitted = this->render_item_update_();
+    } else {
+      admitted = this->render_popup_page_update_(this->get_current_page_item_(this->popup_page_current_uuid_),
+                                      false, this->popup_is_input_select_);
+    }
+    if (admitted) {
+      this->force_current_page_update_ = false;
+    } else {
+      // light_refresh has its own retry; don't double-retry
+      this->force_current_page_update_ = !this->light_refresh_pending_;
+    }
+  }
+
+  if (this->light_refresh_pending_ && this->light_refresh_checked_revision_ != this->display_queue_revision_) {
+    this->light_refresh_checked_revision_ = this->display_queue_revision_;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item == nullptr || this->popup_is_input_select_ || !item->is_type(entity_type::light)) {
+      this->light_refresh_pending_ = false;
+    } else if (std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
+                            [](const DisplayCommand &frame) { return frame.light_refresh; })) {
+      this->render_popup_page_update_(item, false, false);
+    }
+  }
+
+  if (this->lifecycle_screensaver_due_) this->retry_lifecycle_screensaver_();
+  if (this->screensaver_dismissal_due_) this->dismiss_screensaver_notification_();
 
   // Throttle command processing to avoid flooding the display with commands
   if ((millis() - this->command_last_sent_) > COMMAND_COOLDOWN) {
@@ -427,18 +521,21 @@ void NSPanelLovelace::set_display_timeout(uint16_t timeout) {
   // The TFT firmware only counts up to 65 seconds. Longer idle periods are
   // timed here; the TFT gets a one-second timer at the deadline so it still
   // performs the dim and sends sleepReached.
-  this->esp_sleep_handoff_pending_ = false;
-  if (timeout > TFT_MAX_SLEEP_TIMEOUT_S) {
-    this->esp_sleep_timeout_ms_ = static_cast<uint32_t>(timeout) * 1000U;
-    this->esp_sleep_start_ms_ = millis();
-  } else {
-    this->esp_sleep_timeout_ms_ = 0;
-  }
-
   this->command_buffer_
     .assign("timeout").append(1, SEPARATOR)
-    .append(esphome::to_string(this->esp_sleep_timeout_ms_ != 0 ? 0 : timeout));
-  this->send_buffered_command_();
+    .append(esphome::to_string(timeout > TFT_MAX_SLEEP_TIMEOUT_S ? 0 : timeout));
+  if (!this->send_buffered_command_()) {
+    this->direct_timeout_pending_ = true;
+    this->direct_timeout_value_ = timeout;
+    return;
+  }
+  this->direct_timeout_pending_ = false;
+  ++this->timeout_generation_;
+  this->retire_sleep_commands_();
+  this->esp_sleep_handoff_pending_ = false;
+  this->esp_sleep_cancel_pending_ = false;
+  this->esp_sleep_timeout_ms_ = timeout > TFT_MAX_SLEEP_TIMEOUT_S ? static_cast<uint32_t>(timeout) * 1000U : 0;
+  if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
 }
 
 void NSPanelLovelace::set_display_active_dim(uint8_t active) {
@@ -479,7 +576,7 @@ void NSPanelLovelace::set_display_dim(uint8_t inactive, uint8_t active) {
     .append(esphome::to_string(6371)).append(2, SEPARATOR)
     .append(esphome::to_string(this->global_vertical_ui_ ? 1 : 0));
   
-  this->send_buffered_command_();
+  this->dim_pending_ = !this->send_buffered_command_(false, false, true);
 }
 
 bool NSPanelLovelace::process_data_() {
@@ -587,11 +684,15 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     if ((tokens.size() == 4 || tokens.size() == 5) && !tokens[2].empty() && !tokens[3].empty()) {
       if (this->esp_sleep_timeout_ms_ != 0) {
         if (this->esp_sleep_handoff_pending_) {
-          // Stop the TFT countdown and restore the full idle period.
-          this->esp_sleep_handoff_pending_ = false;
-          this->command_buffer_.assign("timeout").append(1, SEPARATOR)
-            .append(esphome::to_string(0));
-          this->send_buffered_command_();
+          auto handoff = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
+              [](const DisplayCommand &command) { return command.sleep_owned && command.payload == "timeout~1"; });
+          if (handoff != this->command_queue_.end()) {
+            this->command_queue_.erase(handoff);
+            ++this->display_queue_revision_;
+            this->esp_sleep_handoff_pending_ = false;
+          } else {
+            this->esp_sleep_cancel_pending_ = true;
+          }
         }
         this->esp_sleep_start_ms_ = millis();
       }
@@ -608,13 +709,17 @@ void NSPanelLovelace::process_command_(const std::string &message) {
       this->render_popup_page_(tokens[2], tokens[3]);
     }
   } else if (tokens.at(1) == action_type::sleepReached) {
+    ++this->timeout_generation_;
+    this->retire_sleep_commands_();
     this->esp_sleep_timeout_ms_ = 0;
     this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
     //std::string page = tokens.at(2);
-    this->render_page_(render_page_option::screensaver_page);
+    this->lifecycle_screensaver_due_ = true;
+    ++this->lifecycle_screensaver_generation_;
+    this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
+    this->retry_lifecycle_screensaver_();
   } else if (tokens.at(1) == action_type::startup) {
-    this->esp_sleep_timeout_ms_ = 0;
-    this->esp_sleep_handoff_pending_ = false;
     if (tokens.size() == 4 && !tokens[3].empty()) {
       int ver = 0;
       if (str_to_int(tokens[2], ver) && ver >= 0 && ver <= UINT16_MAX) {
@@ -630,8 +735,10 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     }
     // restore dimmode state
     this->set_display_dim();
-    this->force_current_page_update_ = true;
-    this->render_page_(render_page_option::screensaver_page);
+    this->lifecycle_screensaver_due_ = true;
+    ++this->lifecycle_screensaver_generation_;
+    this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;
+    this->retry_lifecycle_screensaver_();
 #ifdef USE_TIME
     // If the TFT is reset then the time needs reconfiguring
     if (this->time_configured_) {
@@ -643,121 +750,123 @@ void NSPanelLovelace::process_command_(const std::string &message) {
   this->incoming_msg_callback_.call(message);
 }
 
-void NSPanelLovelace::render_page_(const std::string &uuid) {
-  auto current_page = this->page_mgr_.current_page();
-  if (!current_page) {
-    ESP_LOGW(TAG, "Render page: no current page");
-    return;
-  }
-  auto page = this->page_mgr_.find_page(uuid, true);
+void NSPanelLovelace::retry_lifecycle_screensaver_() {
+  if (std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this](const DisplayCommand &frame) {
+        return frame.popup_transition && frame.picker_entity != nullptr && !frame.picker_stale &&
+            frame.lifecycle_generation == this->lifecycle_screensaver_generation_;
+      })) return;
+  if (this->lifecycle_screensaver_checked_revision_ == this->display_queue_revision_) return;
+  this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_;
+  auto page = this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false);
   if (!page) {
-    ESP_LOGW(TAG, "Render page: uuid not found %s", uuid.c_str());
+    this->lifecycle_screensaver_due_ = false;
     return;
   }
-  else if (current_page == page && !this->force_current_page_update_) return;
-  this->force_current_page_update_ = false;
-  this->render_current_page_();
+  if (this->render_page_batch_(page)) this->lifecycle_screensaver_due_ = false;
+}
+
+void NSPanelLovelace::render_page_(const std::string &uuid) {
+  auto page = this->page_mgr_.find_page(uuid, false);
+  if (!page || (page == this->page_mgr_.current_page() && !this->force_current_page_update_)) return;
+  this->render_page_batch_(page);
 }
 
 void NSPanelLovelace::render_page_(render_page_option d) {
-  if (this->page_mgr_.pages_empty()) {
-    ESP_LOGW(TAG, "Render page: no pages");
-    return;
-  }
-
-  auto current_page = this->page_mgr_.current_page();
-  // if (!current_page && d != render_page_option::default_page) {
-  //   current_page = this->page_mgr_
-  //     .find_bookmarked_page((uint8_t)render_page_option::default_page, true);
-  // }
-  Page* page = nullptr;
-  switch (d)
-  {
+  auto current = this->page_mgr_.current_page();
+  if (!current) return;
+  Page *page = nullptr;
+  switch (d) {
   case render_page_option::screensaver_page:
-    if (current_page && current_page->is_type(page_type::screensaver)) {
-      page = current_page;
-      break;
-    }
-    page = this->page_mgr_
-      .find_bookmarked_page((uint8_t)render_page_option::screensaver_page, true);
-    if (!page) break;
-    if (!this->screensaver_) this->screensaver_ = static_cast<Screensaver*>(page);
-    this->force_current_page_update_ = true;
+    page = current->is_type(page_type::screensaver) ? current :
+      this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::screensaver_page, false);
     break;
   case render_page_option::default_page:
-    page = this->page_mgr_
-      .find_bookmarked_page((uint8_t)render_page_option::default_page, true);
-    if (!page) page = this->page_mgr_.get_page(0);
+    page = this->page_mgr_.find_bookmarked_page((uint8_t) render_page_option::default_page, false);
+    if (!page) page = this->page_mgr_.find_page(size_t(0), false);
     break;
   case render_page_option::next:
-    page = this->page_mgr_.next_page();
+    page = this->page_mgr_.cycle_page(cycle_mode::forward, false);
     break;
   case render_page_option::prev:
-    page = this->page_mgr_.previous_page();
+    page = this->page_mgr_.cycle_page(cycle_mode::backward, false);
     break;
   default:
-    ESP_LOGW(TAG, "Render page: invalid render option");
     return;
   }
-  
-  if (!page || !current_page) {
-    ESP_LOGW(TAG, "Render page: no page found %u,%u", !!page, !!current_page);
-  }
-
-  ESP_LOGD(TAG, "Render page: UUID curr='%s',new='%s' force=%u",
-    current_page ? current_page->get_uuid().c_str() : "null",
-    page ? page->get_uuid().c_str() : "null",
-    this->force_current_page_update_);
-
-  if (!current_page || !page) return;
-  if (current_page == page && !this->force_current_page_update_) {
-    return;
-  }
-  this->force_current_page_update_ = false;
-  this->render_current_page_();
+  if (!page || (page == current && !this->force_current_page_update_ && d != render_page_option::screensaver_page)) return;
+  this->render_page_batch_(page);
 }
 
 void NSPanelLovelace::render_current_page_() {
-  if (this->page_mgr_.pages_empty()) {
-    ESP_LOGW(TAG, "Render current page: no pages");
-    return;
-  }
-  auto page = this->page_mgr_.current_page();
-  if (!page) {
-    // this->render_page_(render_page_option::screensaver_page);
-    return;
-  }
+  this->render_page_batch_(this->page_mgr_.current_page());
+}
 
-  this->command_buffer_.assign("pageType")
-      .append(1, SEPARATOR)
-      .append(page->get_render_type_str());
-  this->send_buffered_command_();
+bool NSPanelLovelace::render_page_batch_(Page *page, bool preserve_timeout) {
+  if (!page) return false;
+  std::vector<std::string> commands;
+  commands.emplace_back(std::string("pageType").append(1, SEPARATOR).append(page->get_render_type_str()));
+  const uint16_t timeout = page->get_sleep_timeout();
+  if (!preserve_timeout) commands.emplace_back(std::string("timeout").append(1, SEPARATOR)
+      .append(esphome::to_string(timeout > 65 ? 0 : timeout)));
+  std::string rendered;
+  page->render(rendered);
+  commands.push_back(rendered);
+  auto *screensaver = page->is_type(page_type::screensaver) ? static_cast<Screensaver *>(page) : nullptr;
+  if (screensaver && screensaver->should_render_status_update()) {
+    screensaver->render_status_update(rendered);
+    commands.push_back(rendered);
+  }
+  const bool departing = page != this->page_mgr_.current_page();
+  if (!this->admit_display_batch_(commands, departing)) return false;
+  this->screensaver_status_retry_pending_ = false;
+  if (!preserve_timeout) ++this->timeout_generation_;
+  this->command_queue_[this->command_queue_.size() - commands.size()].popup_transition = true;
+  this->lifecycle_screensaver_due_ = false;
+  if (departing) {
+    this->unlock_clear_pending_ = false;
+    ++this->screensaver_notification_generation_;
+    this->screensaver_dismissal_due_ = false;
+    this->cancel_timeout("screensaver_notify");
+  }
+  if (!preserve_timeout) this->retire_sleep_commands_();
+  this->page_mgr_.find_page(page->get_uuid(), true);
+  if (screensaver && !this->screensaver_) this->screensaver_ = screensaver;
   this->popup_page_current_uuid_.clear();
   this->popup_is_input_select_ = false;
-
-  this->set_display_timeout(page->get_sleep_timeout());
-  
-  this->render_item_update_(page);
+  if (!preserve_timeout) {
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_timeout_ms_ = timeout > 65 ? static_cast<uint32_t>(timeout) * 1000U : 0;
+    if (this->esp_sleep_timeout_ms_ != 0) this->esp_sleep_start_ms_ = millis();
+  }
+  this->force_current_page_update_ = false;
+  return true;
 }
 
-void NSPanelLovelace::render_item_update_() {
-  render_item_update_(this->page_mgr_.current_page());
+bool NSPanelLovelace::render_item_update_() {
+  return render_item_update_(this->page_mgr_.current_page());
 }
 
-void NSPanelLovelace::render_item_update_(Page *page) {
+bool NSPanelLovelace::render_item_update_(Page *page, bool optional) {
   if (!page) {
     ESP_LOGW(TAG, "Render item update: page null");
-    return;
+    return true;
   }
-  page->render(this->command_buffer_);
-  this->send_buffered_command_();
+  const bool screensaver = this->screensaver_ != nullptr && page->is_type(page_type::screensaver);
+  if (!(screensaver && this->screensaver_status_retry_pending_)) {
+    page->render(this->command_buffer_);
+    if (!this->send_buffered_command_(optional)) return false;
+  }
 
-  if (this->screensaver_ != nullptr && page->is_type(page_type::screensaver)) {
-    if (this->screensaver_->should_render_status_update()) {
-      this->screensaver_->render_status_update(this->command_buffer_);
-      this->send_buffered_command_();
+  if (screensaver && this->screensaver_->should_render_status_update()) {
+    this->screensaver_->render_status_update(this->command_buffer_);
+    if (!this->send_buffered_command_(optional)) {
+      this->screensaver_status_retry_pending_ = true;
+      return false;
     }
   }
+  this->screensaver_status_retry_pending_ = false;
+  return true;
 }
 
 // entityUpdateDetail~{internalName}~{tHeading}~{tHeadingColor}~{b1}~{tB1Color}~{b2}~[tB2Color}~{tText}~{tTextColor}~{sleepTimeout}~{font}~{alt_icon}~{altIconColor}
@@ -771,10 +880,6 @@ void NSPanelLovelace::render_item_update_(Page *page) {
 void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     const std::string &heading, const std::string &message, uint16_t timeout,
     const std::string &btn1_text, const std::string &btn2_text) {
-
-  this->command_buffer_.assign("pageType")
-      .append(1, SEPARATOR).append("popupNotify");
-  this->send_buffered_command_();
 
   auto text_colour = std::to_string(65535U);
   this->command_buffer_
@@ -795,7 +900,13 @@ void NSPanelLovelace::render_popup_notify_page_(const std::string &internal_id,
     // timeout
     .append(std::to_string(timeout));
 
-  this->send_buffered_command_();
+  if (this->admit_display_batch_({"pageType~popupNotify", this->command_buffer_})) {
+    if (this->command_queue_.size() >= 2)
+      this->command_queue_[this->command_queue_.size() - 2].popup_transition = true;
+    this->lifecycle_screensaver_due_ = false;
+    this->direct_timeout_pending_ = false;
+  }
+  this->command_buffer_.clear();
 }
 
 StatefulPageItem *NSPanelLovelace::get_current_page_item_(const std::string &uuid) {
@@ -815,11 +926,19 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
     if (detail != "popupThermo" || !page->is_type(page_type::cardThermo)) return;
     auto entity = static_cast<ThermoCard *>(page)->get_thermo_entity();
     if (!entity->is_type(entity_type::climate) || entity->get_entity_id() != internal_id) return;
+    this->render_climate_detail_update_(entity);
+    const bool admitted = this->admit_display_batch_({this->command_buffer_, "timeout~10"});
+    this->command_buffer_.clear();
+    if (!admitted) return;
+    ++this->timeout_generation_;
+    this->command_queue_[this->command_queue_.size() - 2].popup_transition = true;
+    this->lifecycle_screensaver_due_ = false;
+    this->retire_sleep_commands_();
     this->popup_page_current_uuid_.clear();
     this->popup_is_input_select_ = false;
-    this->render_climate_detail_update_(entity);
-    this->send_buffered_command_();
-    this->set_display_timeout(10);
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_timeout_ms_ = 0;
     return;
   }
 
@@ -837,28 +956,63 @@ void NSPanelLovelace::render_popup_page_(const std::string &detail, const std::s
       (input_select && (item->is_type(entity_type::light) || item->is_type(entity_type::select) ||
         item->is_type(entity_type::input_select) || item->is_type(entity_type::media_player)));
   if (!matches) return;
+  if (input_select && (!item->is_type(entity_type::light) || this->picker_connection_lost_) &&
+      (!this->observe_picker_connection_() || std::find(this->fresh_picker_lists_.begin(),
+          this->fresh_picker_lists_.end(), item->get_entity()) == this->fresh_picker_lists_.end())) return;
   if (!this->render_popup_page_update_(item, true, input_select)) return;
+  if (this->command_queue_.size() >= 2) {
+    auto &frame = this->command_queue_[this->command_queue_.size() - (timer ? 1 : 2)];
+    frame.popup_transition = true;
+    if (input_select) {
+      frame.picker_entity = item->get_entity();
+      frame.picker_page = page;
+      frame.timeout_generation = this->timeout_generation_;
+      frame.lifecycle_generation = this->lifecycle_screensaver_generation_;
+      frame.picker_uuid = uuid;
+      frame.picker_options = item->is_type(entity_type::light) ? item->get_entity()->get_effects() :
+          item->get_entity()->get_selection_options();
+    }
+  }
+  if (!input_select) this->lifecycle_screensaver_due_ = false;
+  if (!input_select) ++this->timeout_generation_;
+  if (input_select && this->command_queue_.size() >= 2) {
+    auto &timeout = this->command_queue_.back();
+    timeout.picker_timeout = true;
+    timeout.picker_entity = item->get_entity();
+    timeout.timeout_generation = this->timeout_generation_;
+  } else {
+    this->retire_sleep_commands_();
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+    this->esp_sleep_timeout_ms_ = 0;
+  }
+  this->effect_picker_invalid_ = false;
   this->popup_page_current_uuid_ = uuid;
   this->popup_is_input_select_ = input_select;
-  if (!timer) this->set_display_timeout(10);
 }
 
 bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool opening, bool input_select) {
   if (item == nullptr) return false;
+  if (!opening && input_select) {
+    for (auto it = this->command_queue_.rbegin(); it != this->command_queue_.rend(); ++it) {
+      if (!it->popup_transition) continue;
+      if (it->picker_entity == item->get_entity() && it->picker_uuid == item->get_uuid()) {
+        it->picker_refresh = true;
+        return true;
+      }
+      break;
+    }
+  }
+  if (!opening && input_select && this->submitted_picker_invalid_ &&
+      this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid())
+    return false;
 
   if (input_select) {
-    this->render_input_select_detail_update_(item);
+    this->render_input_select_detail_update_(item, opening);
   } else if (item->is_type(entity_type::light)) {
     this->render_light_detail_update_(item);
   } else if (item->is_type(entity_type::timer)) {
-    if (!this->render_timer_detail_update_(item)) return false;
-    if (opening) {
-      auto timer_command = std::move(this->command_buffer_);
-      this->set_display_timeout(30);
-      this->command_buffer_ = std::move(timer_command);
-      // v4.3.3 resets the TFT's inactivity counter on every detail packet.
-      // Send a snapshot, not periodic countdown redraws; local touches are TFT-only.
-    }
+    if (!this->render_timer_detail_update_(item, !opening)) return false;
   } else if (item->is_type(entity_type::cover)) {
     this->render_cover_detail_update_(item);
   } else if (item->is_type(entity_type::climate)) {
@@ -869,8 +1023,30 @@ bool NSPanelLovelace::render_popup_page_update_(StatefulPageItem *item, bool ope
     return false;
   }
 
-  this->send_buffered_command_();
-  return true;
+  if (!opening) {
+    const bool light_refresh = !input_select && item->is_type(entity_type::light);
+    if (light_refresh) {
+      const auto size = this->command_queue_.size();
+      this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+          [](const DisplayCommand &frame) { return frame.light_refresh; }), this->command_queue_.end());
+      if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+      this->light_refresh_pending_ = true;
+    }
+    const bool has_payload = !this->command_buffer_.empty();
+    const bool admitted = this->send_buffered_command_(true, false, false, false, light_refresh);
+    if (light_refresh) {
+      if (!has_payload) this->light_refresh_pending_ = false;
+      this->light_refresh_checked_revision_ = this->display_queue_revision_;
+    }
+    if (admitted && has_payload && input_select && !this->command_queue_.empty())
+      this->command_queue_.back().picker_entity = item->get_entity();
+    return admitted;
+  }
+  const bool timer = item->is_type(entity_type::timer);
+  const bool admitted = timer ? this->admit_display_batch_({"timeout~30", this->command_buffer_}) :
+      this->admit_display_batch_({this->command_buffer_, "timeout~10"});
+  this->command_buffer_.clear();
+  return admitted;
 }
 
 // entityUpdateDetail~{entity_id}~{pos}~{pos_translation}: {pos_status}~{pos_translation}~{icon_id}~{icon_up}~{icon_stop}~{icon_down}~{icon_up_status}~{icon_stop_status}~{icon_down_status}~{textTilt}~{iconTiltLeft}~{iconTiltStop}~{iconTiltRight}~{iconTiltLeftStatus}~{iconTiltStopStatus}~{iconTiltRightStatus}~{tilt_pos}"
@@ -1053,9 +1229,16 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
 
   auto &color_mode = entity->get_attribute(ha_attr_type::color_mode);
   psram_string color_temp = generic_type::disable;
-  if (contains_value(supported_modes, ha_attr_color_mode::color_temp)) {
+  int min_kelvin = 0, max_kelvin = 0;
+  if (contains_value(supported_modes, ha_attr_color_mode::color_temp) &&
+      color_temp_kelvin_bounds(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+                               entity->get_attribute(ha_attr_type::max_color_temp_kelvin), min_kelvin, max_kelvin)) {
     if (color_mode == ha_attr_color_mode::color_temp) {
-      color_temp = entity->get_attribute(ha_attr_type::color_temp, generic_type::disable);
+      const auto slider = color_temp_kelvin_slider(
+          entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+          entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
+          entity->get_attribute(ha_attr_type::color_temp_kelvin));
+      color_temp = slider == "disable" ? psram_string(generic_type::disable) : psram_string(slider.c_str());
     } else {
       color_temp = entity_state::unknown;
     }
@@ -1090,7 +1273,7 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
 }
 
 // entityUpdateDetail~{entity_id}~~{icon_color}~{entity_id}~{min_remaining}~{sec_remaining}~{editable}~{action1}~{action2}~{action3}~{label1}~{label2}~{label3}
-bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
+bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item, bool fallback) {
   if (item == nullptr) return false;
 
   auto &state = item->get_state();
@@ -1148,10 +1331,8 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item) {
   }
 #endif
   if (!render) {
-    this->popup_is_input_select_ = false;
     this->command_buffer_.clear();
-    this->popup_page_current_uuid_.clear();
-    this->render_current_page_();
+    if (fallback) this->render_current_page_();
     return false;
   }
 
@@ -1275,38 +1456,36 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
 }
 
 // entityUpdateDetail2~{entity_id}~~{icon_color}~{ha_type}~{state}~{options}~
-void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item) {
+void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item, bool opening) {
   if(item == nullptr) return;
 
+  const auto label = [](const std::string &value) {
+    std::string result;
+    for (size_t pos = 0; pos < value.size();) {
+      const auto len = utf8_scalar_size(value, pos);
+      if (len == 0 || result.size() + len > 40) break;
+      const char c = value[pos];
+      if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127)) result += '_';
+      else result.append(value, pos, len);
+      pos += len;
+    }
+    return result;
+  };
   auto state = item->get_state();
   psram_string options;
-  if (item->is_type(entity_type::input_select) ||
-      item->is_type(entity_type::select)) {
-    options = item->get_attribute(ha_attr_type::options);
+  const bool submitted = !opening && this->submitted_popup_known_ && !this->submitted_picker_invalid_ &&
+      this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid();
+  const auto &values = submitted ? this->submitted_picker_options_ :
+      (item->is_type(entity_type::light) ? item->get_entity()->get_effects() : item->get_entity()->get_selection_options());
+  for (const auto &value : values) {
+    if (!options.empty()) options += '?';
+    options.append(label(value));
   }
-  else if (item->is_type(entity_type::light)) {
-    for (const auto &effect : item->get_entity()->get_effects()) {
-      if (!options.empty()) options += '?';
-      // v4.3.3 labels have a size of 40; 15 labels plus separators fit vaModeList (900).
-      constexpr size_t max_label_bytes = 40;
-      const auto start = options.size();
-      for (size_t pos = 0; pos < effect.size();) {
-        const auto len = utf8_scalar_size(effect, pos);
-        if (len == 0 || options.size() - start + len > max_label_bytes) break;
-        const char c = effect[pos];
-        if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127))
-          options += '_';
-        else
-          options.append(effect, pos, len);
-        pos += len;
-      }
-    }
+  if (item->is_type(entity_type::media_player)) {
+    const auto &source = item->get_attribute(ha_attr_type::source);
+    state.assign(source.data(), source.size());
   }
-  else if (item->is_type(entity_type::media_player)) {
-    options = item->get_attribute(ha_attr_type::source_list);
-    state = item->get_attribute(ha_attr_type::source).c_str();
-  }
-  if (!item->is_type(entity_type::light)) replace_all(options, ',', '?');
+  state = label(state);
 
   this->command_buffer_
     // entityUpdateDetail2~
@@ -1391,24 +1570,20 @@ void NSPanelLovelace::send_nextion_command_(const std::string &command) {
 }
 
 void NSPanelLovelace::process_display_command_queue_() {
+  this->observe_picker_connection_();
 #ifdef USE_NSPANEL_TFT_UPLOAD
-  // don't execute custom commands when the screen is updating - UI updates could spoil the upload
   if (this->is_updating_) return;
 #endif
-  // nothing to process
-  if (this->command_buffer_.empty() && this->command_queue_.empty()) return;
-
-  // Store the command for later processing so the function can return quickly
-  if (!this->command_buffer_.empty()) {
-    this->command_queue_.push(this->command_buffer_);
-    ESP_LOGVV(TAG, "Command queued (size: %u)", this->command_queue_.size());
-    this->command_buffer_.clear();
-    return;
-  } else if (!this->command_queue_.empty()) {
-    // todo: can we use std::move? it changes the capacity of the buffer
-    this->command_buffer_.assign(this->command_queue_.front());
-    this->command_queue_.pop();
-    ESP_LOGVV(TAG, "Command un-queued (size: %u)", this->command_queue_.size());
+  if (this->command_queue_.empty()) return;
+  auto frame = std::move(this->command_queue_.front());
+  this->command_buffer_.assign(frame.payload);
+  this->command_queue_.pop_front();
+  ++this->display_queue_revision_;
+  if (frame.light_refresh) {
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (item != nullptr && !this->popup_is_input_select_ && item->is_type(entity_type::light))
+      this->render_light_detail_update_(item);
+    this->light_refresh_pending_ = false;
   }
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());
@@ -1428,14 +1603,137 @@ void NSPanelLovelace::process_display_command_queue_() {
   crc_data[0] = static_cast<uint8_t>(crc & 0xFF);
   crc_data[1] = static_cast<uint8_t>((crc >> 8) & 0xFF);
   this->write_array(crc_data.data(), 2);
-  
+  if (frame.picker_timeout && frame.timeout_generation == this->timeout_generation_) {
+    this->retire_sleep_commands_(true);
+    this->esp_sleep_timeout_ms_ = 0;
+    this->esp_sleep_handoff_pending_ = false;
+    this->esp_sleep_cancel_pending_ = false;
+  }
+  if (frame.popup_transition) {
+    if (frame.picker_entity != nullptr && !frame.picker_stale &&
+        frame.lifecycle_generation == this->lifecycle_screensaver_generation_)
+      this->lifecycle_screensaver_due_ = false;
+    this->picker_restore_pending_ = nullptr;
+    if (!this->submitted_popup_known_) {
+      ++this->legacy_indexed_generation_;
+      if (this->button_press_timeout_set_ &&
+          (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+           this->button_press_type_ == button_type::modeMediaPlayer) &&
+          this->button_press_uuid_.rfind("uuid.", 0) != 0) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+      }
+    }
+    if (this->submitted_picker_entity_ != nullptr &&
+        (this->button_press_type_ == button_type::modeSelect || this->button_press_type_ == button_type::modeInputSelect ||
+         this->button_press_type_ == button_type::modeMediaPlayer ||
+         (this->button_press_type_ == button_type::modeLight && this->picker_connection_lost_)) &&
+        (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ ||
+         this->button_press_uuid_ == this->submitted_picker_entity_->get_entity_id())) {
+      this->cancel_timeout("btnpr");
+      this->button_press_timeout_set_ = false;
+      this->button_press_type_.clear();
+    }
+    this->submitted_popup_known_ = true;
+    this->submitted_picker_entity_ = frame.picker_entity;
+    this->submitted_picker_page_ = frame.picker_page;
+    this->submitted_picker_timeout_generation_ = frame.timeout_generation;
+    this->submitted_picker_uuid_ = std::move(frame.picker_uuid);
+    this->submitted_picker_options_ = std::move(frame.picker_options);
+    this->submitted_picker_invalid_ = frame.picker_stale;
+  }
+
   this->command_buffer_.clear();
   this->command_last_sent_ = millis();
+  if (frame.popup_transition && frame.picker_refresh && !frame.picker_stale &&
+      this->popup_is_input_select_ && this->popup_page_current_uuid_ == this->submitted_picker_uuid_ &&
+      this->page_mgr_.current_page() == this->submitted_picker_page_ &&
+      std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
+                   [](const DisplayCommand &queued) { return queued.popup_transition; })) {
+    this->render_popup_page_update_(this->get_current_page_item_(this->submitted_picker_uuid_), false, true);
+  }
 }
 
-void NSPanelLovelace::send_buffered_command_() {
-  if (this->command_buffer_.empty()) return;
-  this->process_display_command_queue_();
+bool NSPanelLovelace::send_buffered_command_(bool optional, bool sleep_owned, bool dim_owned, bool unlock_clear, bool light_refresh) {
+  if (this->command_buffer_.empty()) return true;
+  if (unlock_clear && std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &command) { return command.unlock_clear; })) {
+    this->command_buffer_.clear();
+    return true;
+  }
+  if (dim_owned) {
+    const auto size = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &command) { return command.dim_owned; }), this->command_queue_.end());
+    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+  }
+  static constexpr size_t COMMAND_QUEUE_MAX = 32;
+  if (this->command_queue_.size() >= COMMAND_QUEUE_MAX) {
+    auto it = this->command_queue_.end();
+    if (!optional) {
+      it = std::find_if(this->command_queue_.begin(), this->command_queue_.end(),
+                        [](const DisplayCommand &c) { return c.optional; });
+    }
+    if (it == this->command_queue_.end()) {
+      ESP_LOGW(TAG, "Display command rejected: queue full");
+      this->command_buffer_.clear();
+      return false;
+    }
+    const bool evicted_plain_optional = it->optional && !it->light_refresh;
+    this->command_queue_.erase(it);
+    if (evicted_plain_optional) {
+      this->force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      this->screensaver_status_retry_pending_ = false;
+    }
+  }
+  this->command_queue_.push_back({this->command_buffer_, optional, sleep_owned, dim_owned, unlock_clear});
+  this->command_queue_.back().light_refresh = light_refresh;
+  ++this->display_queue_revision_;
+  this->command_buffer_.clear();
+  return true;
+}
+
+void NSPanelLovelace::retire_sleep_commands_(bool preserve_pending_direct) {
+  if (!preserve_pending_direct) this->direct_timeout_pending_ = false;
+  const auto size = this->command_queue_.size();
+  this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+      [](const DisplayCommand &command) { return command.sleep_owned; }), this->command_queue_.end());
+  if (this->command_queue_.size() != size) ++this->display_queue_revision_;
+}
+
+bool NSPanelLovelace::admit_display_batch_(const std::vector<std::string> &commands, bool retire_unlock_clear) {
+  constexpr size_t MAX_QUEUE = 32;
+  if (commands.size() > MAX_QUEUE) return false;
+  size_t reclaimable = 0;
+  for (const auto &command : this->command_queue_)
+    if (command.light_refresh || (retire_unlock_clear && command.unlock_clear)) ++reclaimable;
+  const size_t retained = this->command_queue_.size() - reclaimable;
+  size_t victims = commands.size() > MAX_QUEUE - retained ? commands.size() - (MAX_QUEUE - retained) : 0;
+  size_t available = 0;
+  for (const auto &command : this->command_queue_)
+    if (command.optional && !command.light_refresh && !(retire_unlock_clear && command.unlock_clear)) ++available;
+  if (victims > available) {
+    ESP_LOGW(TAG, "Display batch rejected: queue full");
+    return false;
+  }
+  for (auto &frame : this->command_queue_) frame.picker_refresh = false;
+  this->light_refresh_pending_ = false;
+  bool evicted_plain_optional = false;
+  for (auto it = this->command_queue_.begin(); it != this->command_queue_.end();) {
+    if (it->light_refresh || (retire_unlock_clear && it->unlock_clear)) it = this->command_queue_.erase(it);
+    else if (victims && it->optional) { evicted_plain_optional = true; it = this->command_queue_.erase(it); --victims; }
+    else ++it;
+  }
+  if (evicted_plain_optional) {
+    this->force_current_page_update_ = true;
+    this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+    this->screensaver_status_retry_pending_ = false;
+  }
+  for (const auto &command : commands) this->command_queue_.push_back({command, false});
+  if (!commands.empty()) ++this->display_queue_revision_;
+  return true;
 }
 
 void NSPanelLovelace::notify_on_screensaver(
@@ -1447,25 +1745,53 @@ void NSPanelLovelace::notify_on_screensaver(
   auto page = this->page_mgr_.current_page();
   if (!page || !page->is_type(page_type::screensaver)) return;
   
-  this->send_display_command(
+  if (!this->send_display_command(
     std::string("notify").append(1,SEPARATOR)
       .append(heading).append(1, SEPARATOR)
-      .append(message));
-  
+      .append(message))) return;
+
+  const auto generation = ++this->screensaver_notification_generation_;
+  this->screensaver_dismissal_due_ = false;
+  this->cancel_timeout("screensaver_notify");
   if (timeout_ms > 0) {
-    // hide the notification after a period of time
-    this->set_timeout(timeout_ms, [this]() {
-      auto page = this->page_mgr_.current_page();
-      if (!page || !page->is_type(page_type::screensaver)) return;
-      force_current_page_update_ = true;
-      this->render_page_(render_page_option::screensaver_page);
+    this->set_timeout("screensaver_notify", timeout_ms, [this, generation]() {
+      if (generation != this->screensaver_notification_generation_) return;
+      this->screensaver_dismissal_due_ = true;
+      this->screensaver_dismissal_checked_revision_ = this->display_queue_revision_ - 1;
     });
   }
 }
 
-void NSPanelLovelace::send_display_command(const std::string &command) {
+void NSPanelLovelace::dismiss_screensaver_notification_() {
+  auto page = this->page_mgr_.current_page();
+  if (!page || !page->is_type(page_type::screensaver)) return;
+  if (this->screensaver_dismissal_checked_revision_ == this->display_queue_revision_) return;
+  this->screensaver_dismissal_checked_revision_ = this->display_queue_revision_;
+  size_t capacity = 32 - this->command_queue_.size();
+  for (const auto &command : this->command_queue_) if (command.optional) ++capacity;
+  auto *screensaver = static_cast<Screensaver *>(page);
+  if (capacity < (screensaver->should_render_status_update() ? 4U : 3U)) return;
+  if (this->render_page_batch_(page)) this->screensaver_dismissal_due_ = false;
+}
+
+bool NSPanelLovelace::send_display_command(const std::string &command) {
   this->command_buffer_.assign(command);
-  this->send_buffered_command_();
+  const bool admitted = this->send_buffered_command_();
+  if (admitted && command.rfind("pageType~", 0) == 0 && !this->command_queue_.empty()) {
+    for (auto &frame : this->command_queue_) frame.picker_refresh = false;
+    this->command_queue_.back().popup_transition = true;
+    this->light_refresh_pending_ = false;
+    const auto size = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [](const DisplayCommand &frame) { return frame.light_refresh; }), this->command_queue_.end());
+    if (size != this->command_queue_.size()) ++this->display_queue_revision_;
+    auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
+    if (!this->popup_is_input_select_ && item != nullptr && item->is_type(entity_type::light)) {
+      this->popup_page_current_uuid_.clear();
+      this->force_current_page_update_ = false;
+    }
+  }
+  return admitted;
 }
 
 #ifdef USE_NSPANEL_TFT_UPLOAD
@@ -1547,10 +1873,6 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     ESP_LOGW(TAG, "esphome time invalid, using default time");
     now = esphome::ESPTime::from_epoch_utc(0);
   }
-
-  // ESP_LOGV(TAG, "datetime update %u,%u %u,%u", now.hour, this->now_hour_, now.minute, this->now_minute_);
-  this->now_hour_ = now.hour;
-  this->now_minute_ = now.minute;
 
   if ((mode & datetime_mode::date) == datetime_mode::date) {
     std::string datefmt(date_format);
@@ -1682,7 +2004,9 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     this->command_buffer_
       .assign("date").append(1, SEPARATOR)
       .append(timestr);
-    this->send_buffered_command_();
+    this->date_pending_ = !this->send_buffered_command_();
+    if (this->date_pending_) this->pending_date_format_ = date_format;
+    else this->date_hour_ = now.hour;
   }
 
   if ((mode & datetime_mode::time) == datetime_mode::time) {
@@ -1695,7 +2019,9 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     this->command_buffer_
       .assign("time").append(1, SEPARATOR)
       .append(now.strftime(timefmt));
-    this->send_buffered_command_();
+    this->time_pending_ = !this->send_buffered_command_();
+    if (this->time_pending_) this->pending_time_format_ = time_format;
+    else { this->now_hour_ = now.hour; this->now_minute_ = now.minute; }
   }
 }
 
@@ -1715,18 +2041,23 @@ void NSPanelLovelace::setup_time_() {
 }
 
 void NSPanelLovelace::check_time_() {
-  if (!this->time_id_.has_value() ||
-      !this->time_id_.value()->now().is_valid())
+  if (!this->time_id_.has_value())
     return;
 
   // todo: only check if the current page is screensaver?
   ESPTime now = this->time_id_.value()->now();
-  // update the date once an hour to account for daylight saving etc.
-  if (now.hour != this->now_hour_) {
-    this->update_datetime(datetime_mode::both);
+  const bool valid = now.is_valid();
+  // Retry each rejected frame independently, preserving date-before-time order.
+  if (this->date_pending_) {
+    auto format = this->pending_date_format_;
+    this->update_datetime(datetime_mode::date, format.c_str());
+  } else if (valid && now.hour != this->date_hour_) {
+    this->update_datetime(datetime_mode::date);
   }
-  // update the time every minute
-  else if (now.minute != this->now_minute_) {
+  if (this->time_pending_) {
+    auto format = this->pending_time_format_;
+    this->update_datetime(datetime_mode::time, "", format.c_str());
+  } else if (valid && (now.hour != this->now_hour_ || now.minute != this->now_minute_)) {
     this->update_datetime(datetime_mode::time);
   }
 }
@@ -1773,12 +2104,22 @@ void NSPanelLovelace::process_button_press_(
     return;
   }
 
-  const auto dispatch_now = [&]() {
+  const auto dispatch_now = [&](bool ha_bound = true) {
+    if (ha_bound && !this->observe_picker_connection_()) return false;
     if (called_from_timeout) return true;
     if (internal_id == this->button_press_uuid_ && button_type == this->button_press_type_) {
       this->button_press_value_ = value;
       if (!this->button_press_timeout_set_) {
-        this->set_timeout("btnpr", 200, [this]() {
+        if (button_type == button_type::modeLight) this->pending_effect_entity_ = this->submitted_picker_entity_;
+        const bool legacy_indexed = !this->submitted_popup_known_ &&
+            (button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
+             button_type == button_type::modeMediaPlayer);
+        const auto generation = this->legacy_indexed_generation_;
+        const auto connection_generation = this->button_press_connection_generation_;
+        this->set_timeout("btnpr", 200, [this, legacy_indexed, generation, ha_bound, connection_generation]() {
+          if (ha_bound && (connection_generation != this->button_press_connection_generation_ ||
+                           !this->observe_picker_connection_())) return;
+          if (legacy_indexed && generation != this->legacy_indexed_generation_) return;
           this->button_press_timeout_set_ = false;
           this->process_button_press_(this->button_press_uuid_, this->button_press_type_,
                                       this->button_press_value_, true);
@@ -1793,20 +2134,39 @@ void NSPanelLovelace::process_button_press_(
     }
     this->button_press_uuid_ = internal_id;
     this->button_press_type_ = button_type;
+    this->button_press_ha_ = ha_bound;
     return true;
   };
 
   auto entity_type = get_entity_type(internal_id);
   std::string entity_id = internal_id;
   
+  if (button_type == button_type::modeLight &&
+      (!this->observe_picker_connection_() || !this->submitted_popup_known_ || this->submitted_picker_invalid_ ||
+       this->submitted_picker_entity_ == nullptr || !this->submitted_picker_entity_->is_type(entity_type::light) ||
+       internal_id != "uuid." + this->submitted_picker_uuid_)) return;
+  const bool indexed_press = button_type == button_type::modeSelect || button_type == button_type::modeInputSelect ||
+      button_type == button_type::modeMediaPlayer;
+  if (indexed_press && (!this->observe_picker_connection_() ||
+      (this->picker_connection_lost_ && !this->submitted_popup_known_))) return;
   if (entity_type == entity_type::uuid) {
-    const auto *resolved_id = this->try_replace_uuid_with_entity_id_(internal_id);
-    if (resolved_id == nullptr) return;
-    ESP_LOGV(TAG, "Lookup %s -> %s", internal_id.c_str(), resolved_id->c_str());
-    entity_id = *resolved_id;
-    entity_type = get_entity_type(entity_id);
-    if (entity_type == nullptr) return;
+    if (indexed_press) {
+      if (!this->submitted_popup_known_ || this->submitted_picker_entity_ == nullptr || internal_id != "uuid." + this->submitted_picker_uuid_ ||
+          this->submitted_picker_invalid_) return;
+      entity_id = this->submitted_picker_entity_->get_entity_id();
+      entity_type = get_entity_type(entity_id);
+    } else {
+      const auto *resolved_id = this->try_replace_uuid_with_entity_id_(internal_id);
+      if (resolved_id == nullptr) return;
+      ESP_LOGV(TAG, "Lookup %s -> %s", internal_id.c_str(), resolved_id->c_str());
+      entity_id = *resolved_id;
+      entity_type = get_entity_type(entity_id);
+      if (entity_type == nullptr) return;
+    }
   }
+  if (indexed_press && this->submitted_popup_known_ &&
+      (this->submitted_picker_entity_ == nullptr || entity_id != this->submitted_picker_entity_->get_entity_id() ||
+       this->submitted_picker_invalid_)) return;
 
   const auto dot = entity_id.find('.');
   const bool navigation = entity_type == entity_type::nav_prev || entity_type == entity_type::nav_next ||
@@ -1936,16 +2296,16 @@ void NSPanelLovelace::process_button_press_(
       if (entity_id.size() <= prefix_size || entity_id[prefix_size - 1] != '.') return;
       auto uuid = entity_id.substr(prefix_size);
       if (this->page_mgr_.pages_empty() || this->page_mgr_.find_page(uuid) == nullptr) return;
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(uuid);
     } else if (entity_type == entity_type::nav_prev) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(render_page_option::prev);
     } else if (entity_type == entity_type::nav_next) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_page_(render_page_option::next);
     } else if (entity_type == entity_type::nav_up) {
-      if (!dispatch_now()) return;
+      if (!dispatch_now(false)) return;
       this->render_current_page_();
     } else if (
         entity_type == entity_type::scene ||
@@ -2070,10 +2430,7 @@ void NSPanelLovelace::process_button_press_(
     if (entity_type != entity_type::media_player) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    auto source_list_str = entity->get_attribute(ha_attr_type::source_list);
-    if (source_list_str.empty()) return;
-    std::vector<std::string> source_list;
-    split_str(',', source_list_str, source_list);
+    const auto &source_list = this->submitted_popup_known_ ? this->submitted_picker_options_ : entity->get_selection_options();
     int index = 0;
     if (!str_to_int(value, index)) return;
     if (source_list.size() <= static_cast<size_t>(index)) return;
@@ -2109,10 +2466,12 @@ void NSPanelLovelace::process_button_press_(
     if (value.empty()) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    const auto range = mired_range(entity->get_attribute(ha_attr_type::min_mireds),
-                                   entity->get_attribute(ha_attr_type::max_mireds));
     int temp_val = 0;
     if (!str_to_percentage(value, temp_val)) return;
+    int kelvin = 0;
+    if (!slider_to_color_temp_kelvin(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+                                     entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
+                                     temp_val, kelvin)) return;
     
     if (!dispatch_now()) return;
     this->call_ha_service_(
@@ -2120,11 +2479,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::turn_on, 
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        // scale 0-100 from slider to color range of the light
-        {to_string(ha_attr_type::color_temp), std::to_string(
-          static_cast<int>(
-            scale_value(temp_val, {0, 100}, range)
-          ))}
+        {to_string(ha_attr_type::color_temp_kelvin), std::to_string(kelvin)}
       }});
   } else if (button_type == button_type::colorWheel) {
     if (entity_type != entity_type::light) return;
@@ -2249,7 +2604,7 @@ void NSPanelLovelace::process_button_press_(
     for (auto &&sensor : open_sensors) {
       message.append("- ").append(sensor).append("\r\n");
     }
-    if (!dispatch_now()) return;
+    if (!dispatch_now(false)) return;
     this->render_popup_notify_page_("", "", message);
   }
   // unlock card
@@ -2257,11 +2612,12 @@ void NSPanelLovelace::process_button_press_(
     auto page = this->page_mgr_.current_page();
     if (!page || !page->is_type(page_type::cardUnlock)) return;
     auto card = static_cast<UnlockCard*> (page);
-    if (!dispatch_now()) return;
+    if (!dispatch_now(false)) return;
     if (!card->check_pin(value)) {
       // The PIN never reaches the screen, so a wrong entry can only be
       // reported by re-rendering: that is also what clears the typed digits.
-      this->render_item_update_(page);
+      page->render(this->command_buffer_);
+      this->unlock_clear_pending_ = !this->send_buffered_command_(false, false, false, true);
       return;
     }
     if (card->get_destination().empty()) {
@@ -2279,10 +2635,7 @@ void NSPanelLovelace::process_button_press_(
     if (entity_type != (button_type == button_type::modeSelect ? entity_type::select : entity_type::input_select)) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    auto options_str = entity->get_attribute(ha_attr_type::options);
-    if (options_str.empty()) return;
-    std::vector<std::string> options;
-    split_str(',', options_str, options);
+    const auto &options = this->submitted_popup_known_ ? this->submitted_picker_options_ : entity->get_selection_options();
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
         static_cast<size_t>(index) >= options.size()) return;
@@ -2297,13 +2650,13 @@ void NSPanelLovelace::process_button_press_(
   }
   // light
   else if (button_type == button_type::modeLight) {
-    if (entity_type != entity_type::light || !this->popup_is_input_select_ ||
+    if (entity_type != entity_type::light || this->effect_picker_invalid_ || !this->popup_is_input_select_ ||
         this->popup_page_current_uuid_.empty() || internal_id != "uuid." + this->popup_page_current_uuid_) return;
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
     if (item == nullptr || item->get_entity_id() != entity_id) return;
     auto entity = this->get_entity_(entity_id);
     if (entity == nullptr) return;
-    const auto &effects = entity->get_effects();
+    const auto &effects = this->submitted_picker_options_;
     int index = 0;
     if (!str_to_int(value, index) || index < 0 ||
         static_cast<size_t>(index) >= effects.size()) return;
@@ -2442,31 +2795,107 @@ void NSPanelLovelace::on_entity_attribute_update_(
   auto ha_attr = to_ha_attr(attr_name);
   if (ha_attr == ha_attr_type::unknown) return;
 
+  const auto previous_effects = ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light) ?
+      entity->get_effects() : std::vector<std::string>{};
+  if (ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light)) {
+    entity->set_attribute(ha_attr, attr_value);
+    if (this->picker_connection_lost_ && this->observe_picker_connection_() &&
+        std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
+      this->fresh_picker_lists_.push_back(entity);
+    if (previous_effects != entity->get_effects()) {
+      const bool canceled_target = this->popup_is_input_select_ &&
+          std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this, entity](const DisplayCommand &frame) {
+            return frame.popup_transition && frame.picker_entity == entity && frame.picker_uuid == this->popup_page_current_uuid_;
+          });
+      if (canceled_target) {
+        // keep popup_page_current_uuid_ - visible popupLight is still current
+        this->popup_is_input_select_ = false;
+        this->effect_picker_invalid_ = true;
+      }
+      const auto queued = this->command_queue_.size();
+      this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+          [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
+      if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
+      if (this->submitted_picker_entity_ == entity) {
+        this->submitted_picker_invalid_ = true;
+        if (this->submitted_picker_page_ != nullptr && this->submitted_picker_page_ == this->page_mgr_.current_page()) {
+          this->picker_restore_pending_ = this->submitted_picker_page_;
+          this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+          this->picker_restore_timeout_generation_ = this->submitted_picker_timeout_generation_;
+          this->submitted_picker_page_ = nullptr;
+        }
+      }
+      if (this->button_press_type_ == button_type::modeLight && this->pending_effect_entity_ == entity) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+        this->pending_effect_entity_ = nullptr;
+      }
+    }
+  }
+
   if (ha_attr == ha_attr_type::effect_list && this->popup_is_input_select_ &&
       !this->popup_page_current_uuid_.empty()) {
     auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
     if (item != nullptr && item->is_type(entity_type::light) && item->get_entity() == entity) {
-      const auto previous = entity->get_effects();
-      entity->set_attribute(ha_attr, attr_value);
-      if (previous != entity->get_effects()) {
-        // v4.3.3 can replace the index list without redrawing the visible labels.
-        if (this->button_press_type_ == button_type::modeLight) {
-          this->cancel_timeout("btnpr");
-          this->button_press_timeout_set_ = false;
-          this->button_press_type_.clear();
-        }
-        this->popup_page_current_uuid_.clear();
-        this->popup_is_input_select_ = false;
-        this->render_current_page_();
+      if (previous_effects != entity->get_effects()) {
+        // The visible labels may no longer match the updated indices.
+        this->effect_picker_invalid_ = true;
       }
       return;
     }
   }
 
+  const bool indexed_list = (ha_attr == ha_attr_type::options &&
+      (entity->is_type(entity_type::select) || entity->is_type(entity_type::input_select))) ||
+      (ha_attr == ha_attr_type::source_list && entity->is_type(entity_type::media_player));
+  if (indexed_list && this->observe_picker_connection_() &&
+      std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
+    this->fresh_picker_lists_.push_back(entity);
+  const auto previous = indexed_list ? entity->get_selection_options() : std::vector<std::string>{};
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);
-  } else {
+  } else if (ha_attr != ha_attr_type::effect_list || !entity->is_type(entity_type::light)) {
     entity->set_attribute(ha_attr, attr_value);
+  }
+  if (indexed_list && previous != entity->get_selection_options()) {
+    const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
+        entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
+    if (!this->submitted_popup_known_ && this->button_press_type_ == expected && this->button_press_uuid_ == entity_id) {
+      ++this->legacy_indexed_generation_;
+      this->cancel_timeout("btnpr");
+      this->button_press_timeout_set_ = false;
+      this->button_press_type_.clear();
+    }
+    const bool canceled_target = this->popup_is_input_select_ &&
+        std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [this, entity](const DisplayCommand &frame) {
+          return frame.popup_transition && frame.picker_entity == entity && frame.picker_uuid == this->popup_page_current_uuid_;
+        });
+    if (canceled_target) {
+      this->popup_page_current_uuid_.clear();
+      this->popup_is_input_select_ = false;
+    }
+    const auto queued = this->command_queue_.size();
+    this->command_queue_.erase(std::remove_if(this->command_queue_.begin(), this->command_queue_.end(),
+        [entity](const DisplayCommand &frame) { return frame.picker_entity == entity; }), this->command_queue_.end());
+    if (queued != this->command_queue_.size()) ++this->display_queue_revision_;
+    if (this->submitted_picker_entity_ == entity) {
+      this->submitted_picker_invalid_ = true;
+      if (this->submitted_picker_page_ != nullptr && this->submitted_picker_page_ == this->page_mgr_.current_page()) {
+        this->picker_restore_pending_ = this->submitted_picker_page_;
+        this->picker_restore_checked_revision_ = this->display_queue_revision_ - 1;
+        this->picker_restore_timeout_generation_ = this->submitted_picker_timeout_generation_;
+        this->submitted_picker_page_ = nullptr;
+      }
+      const auto expected = entity->is_type(entity_type::select) ? button_type::modeSelect :
+          entity->is_type(entity_type::input_select) ? button_type::modeInputSelect : button_type::modeMediaPlayer;
+      if (this->button_press_type_ == expected &&
+          (this->button_press_uuid_ == "uuid." + this->submitted_picker_uuid_ || this->button_press_uuid_ == entity_id)) {
+        this->cancel_timeout("btnpr");
+        this->button_press_timeout_set_ = false;
+        this->button_press_type_.clear();
+      }
+    }
   }
 
   ESP_LOGD(TAG, "HA update: %s %s='%s'",
@@ -2481,6 +2910,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
       if (item != nullptr && item->get_entity_id() == entity_id) {
         this->force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       }
     }
     return;
@@ -2490,20 +2920,25 @@ void NSPanelLovelace::on_entity_attribute_update_(
   // then this will queue lots of commands unnecessarily.
   // This re-schedules updates every time one happens within a 200ms period.
   this->set_timeout(entity->get_entity_id().c_str(), 200, [this, entity_id] () {
-    if (this->force_current_page_update_) return;
+    if (this->force_current_page_update_ && this->force_update_checked_revision_ != this->display_queue_revision_) return;
     auto page = this->page_mgr_.current_page();
     if (!page) return;
 
     if (this->screensaver_ != nullptr && 
         page->is_type(page_type::screensaver)) {
-      force_current_page_update_ = 
-        this->screensaver_->should_render_status_update(entity_id);
+      if (this->screensaver_->should_render_status_update(entity_id)) {
+        force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      }
       return;
     }
 
     if (!this->popup_page_current_uuid_.empty()) {
       auto item = this->get_current_page_item_(this->popup_page_current_uuid_);
-      this->force_current_page_update_ = item != nullptr && item->get_entity_id() == entity_id;
+      if (item != nullptr && item->get_entity_id() == entity_id) {
+        this->force_current_page_update_ = true;
+        this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
+      }
       return;
     }
 
@@ -2515,6 +2950,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       
       if (stateful_item->get_entity_id() == entity_id) {
         force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
         return;
       }
     }
@@ -2525,16 +2961,19 @@ void NSPanelLovelace::on_entity_attribute_update_(
     if (entity_type == entity_type::climate &&
         page->is_type(page_type::cardThermo)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     else if (entity_type == entity_type::media_player &&
         page->is_type(page_type::cardMedia)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     else if (entity_type == entity_type::alarm_control_panel &&
         page->is_type(page_type::cardAlarm)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     // PowerCard renders its home_entity_id and tiles inline (not as tile
@@ -2543,6 +2982,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
     else if (entity_type == entity_type::sensor &&
         page->is_type(page_type::cardPower)) {
       force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
       return;
     }
     // ChartCard also renders its values inline, but only its own entities
@@ -2553,6 +2993,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
       auto *updated = this->get_entity_(entity_id);
       if (updated != nullptr && chart->uses_entity(updated)) {
         force_current_page_update_ = true;
+      this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
         return;
       }
     }
@@ -2571,7 +3012,7 @@ void NSPanelLovelace::send_weather_update_command_() {
       this->page_mgr_.current_page() != this->screensaver_)
     return;
   this->screensaver_->render(this->command_buffer_);
-  this->send_buffered_command_();
+  this->send_buffered_command_(true);
 }
 
 void NSPanelLovelace::on_weather_state_update_(

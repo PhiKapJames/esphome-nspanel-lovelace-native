@@ -11,13 +11,18 @@ Upload the appropriate `nspanel*.tft` file from [v4.3.3 of the HMI project](http
 Once this component is running on the ESP32, Home Assistant exposes an `upload_tft` service on the device; see the [basic example](../examples/basic-example.yaml).
 
 - Serve the file from a server that supports HTTP **Range** requests — the uploader uses one for every block. Home Assistant's `/local` folder (`config/www`) works.
-- A full upload takes **a few minutes**. When it finishes the display restarts itself, and the ESP reboots once the display has started. Do not cut power before then.
+- A full upload takes **a few minutes**. After the last block the panel is unresponsive for up to ~3 minutes while it writes the TFT; do not cut power during this window.
+- Success now requires the display's startup message. When the display restarts and sends that message, the ESP reboots. On an unconfirmed startup nothing reboots or resets the display — use the Screen Power switch and retry.
 
 ## Interrupted uploads and recovery
 
-The [basic example](../examples/basic-example.yaml) tries the upload up to **3 times** in total, power-cycling the display before each attempt.
+The [basic example](../examples/basic-example.yaml) tries the upload up to **3 times** in total, power-cycling the display once before the first attempt.
 
-An interrupted upload can leave the display blank until it is flashed again. Toggle the `Screen Power` switch off and on, then upload again to recover it.
+An interrupted upload can leave the display blank until it is flashed again. Recovery after an unconfirmed startup is a fresh `upload_tft` call: it clears the latch and, in the [basic example](../examples/basic-example.yaml), power-cycles the display before the first attempt, so wait out the ~3-minute write window before calling it and do not toggle Screen Power separately.
+
+## Hardened upload (experimental, opt-in)
+
+`tft_upload_hardened: true` is unfinished and experimental. Do not use it to flash a display: the hardened HTTP adapter is not wired into the upload path, and its safety checks are not established end to end.
 
 ## Build variants
 

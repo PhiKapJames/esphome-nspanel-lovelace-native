@@ -67,19 +67,33 @@ script:
     parameters:
       url: string
     then:
+      # A new service call is the explicit recovery path after an unconfirmed startup:
+      # clear the latch so this fresh attempt can proceed. In-run retries stay blocked
+      # if this attempt ends unconfirmed.
+      - lambda: 'id(nspanel).clear_tft_startup_unconfirmed();'
+      # Power-cycle once before the first attempt so a blank / interrupted screen recovers.
+      # Do not power-cycle between retries: a display still writing after an unconfirmed
+      # startup timeout must not be cut off.
+      - switch.turn_off: screen_power
+      - delay: 1s
+      - switch.turn_on: screen_power
+      - delay: 2s
       - repeat:
           count: 3
           then:
-            # Power-cycle the display so a blank / interrupted screen recovers before each attempt
-            - switch.turn_off: screen_power
-            - delay: 1s
-            - switch.turn_on: screen_power
-            - delay: 2s
             # a successful upload reboots the device, so this only continues on failure
-            - lambda: |-
-                if (!id(nspanel).upload_tft(url))
-                  ESP_LOGW("tft_upload", "TFT upload attempt failed");
-            - delay: 3s
+            - if:
+                condition:
+                  lambda: 'return !id(nspanel).tft_startup_unconfirmed();'
+                then:
+                  - lambda: |-
+                      if (!id(nspanel).upload_tft(url))
+                        ESP_LOGW("tft_upload", "TFT upload attempt failed");
+                  - delay: 3s
+                else:
+                  - lambda: |-
+                      ESP_LOGE("tft_upload", "Startup unconfirmed; leaving display to finish writing (no retry)");
+                  - script.stop: tft_upload_with_retry
 
 ota:
   platform: esphome

@@ -57,6 +57,10 @@ static const char *const TAG = "nspanel_lovelace_upload";
 // }
 
 int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start) {
+  if (this->tft_size_ < 4096 || range_start >= this->tft_size_) {
+    ESP_LOGE(TAG, "Invalid upload range: start=%" PRIu32 " size=%zu", range_start, this->tft_size_);
+    return -1;
+  }
   uint32_t range_size = this->tft_size_ - range_start;
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
   uint32_t range_end = ((this->upload_first_chunk_sent_ || this->tft_size_ < 4096) ? this->tft_size_ : 4096) - 1;
@@ -172,21 +176,19 @@ int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uin
           result += static_cast<uint8_t>(recv_string[j + 1]) << (8 * j);
         }
         if (result > 0) {
+          if (result >= this->tft_size_) {
+            ESP_LOGE(TAG, "Nextion requested out-of-range offset %" PRIu32, result);
+            allocator.deallocate(buffer, 4096);
+            buffer = nullptr;
+            return -1;
+          }
           ESP_LOGI(TAG, "Nextion reported new range %" PRIu32, result);
           this->content_length_ = this->tft_size_ - result;
           range_start = result;
-          
-          // Because the TFT requested a new upload start point, close the HTTP connection
-          // and start a new HTTP request with the updated Range header.
           esp_http_client_close(http_client);
-          char range_header[32];
-          sprintf(range_header, "bytes=%" PRIu32 "-%zu", range_start, this->tft_size_);
-          ESP_LOGD(TAG, "Requesting range: %s", range_header);
-          esp_http_client_set_header(http_client, "Range", range_header);
         } else {
           range_start = range_end + 1;
         }
-        // Deallocate buffer
         allocator.deallocate(buffer, 4096);
         buffer = nullptr;
         return range_end + 1;
@@ -229,12 +231,20 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     ESP_LOGW(TAG, "Currently uploading");
     return false;
   }
+  this->tft_startup_unconfirmed_ = false;
 
   if (!network::is_connected()) {
     ESP_LOGE(TAG, "Network is not connected");
     return false;
   }
 
+#ifdef NSPANEL_TFT_UPLOAD_HARDENED
+  // Hardened transfer is not wired yet. Fail closed with no diagnostic fetch and
+  // no display/baud/queue mutation; do not fall through to legacy.
+  ESP_LOGE(TAG, "Hardened TFT upload is not wired; refusing to mutate display");
+  (void) url;
+  return false;
+#else
   this->is_updating_ = true;
   // Start each attempt from the first-block probe so the retry script is deterministic
   this->upload_first_chunk_sent_ = false;
@@ -450,6 +460,7 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   esp_http_client_cleanup(http_client);
   ESP_LOGD(TAG, "Connection closed");
   return this->upload_end_(true);
+#endif  // NSPANEL_TFT_UPLOAD_HARDENED
 }
 
 bool NSPanelLovelace::upload_end_(bool successful) {
@@ -467,17 +478,38 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGI(TAG, "Nextion TFT upload finished, waiting for the display before rebooting");
     std::string recv_string;
     const uint32_t wait_start = millis();
-    while (millis() - wait_start < 30000 && recv_string.find("startup") == std::string::npos) {
+    static constexpr uint32_t kDisplayStartupWaitMs = 180000;
+    static constexpr size_t kStartupWindow = 4096;
+    static constexpr size_t kStartupNeedleLen = 7;  // "startup"
+    while (millis() - wait_start < kDisplayStartupWaitMs && recv_string.find("startup") == std::string::npos) {
       uint8_t c;
-      while (this->available() && this->read_byte(&c)) {
+      size_t drained = 0;
+      while (drained < 256 && this->available() && this->read_byte(&c)) {
+        ++drained;
+        if (millis() - wait_start >= kDisplayStartupWaitMs) break;
         recv_string += static_cast<char>(c);
-        if (recv_string.size() > 4096) break;  // bound DRAM on a noisy line; we only need "startup"
+        if (recv_string.find("startup") != std::string::npos) break;
+        if (recv_string.size() > kStartupWindow) {
+          // Keep a rolling tail; preserve overlap so "startup" cannot straddle the trim point.
+          const size_t keep = kStartupWindow - (kStartupNeedleLen - 1);
+          recv_string.erase(0, recv_string.size() - keep);
+        }
       }
-      vTaskDelay(pdMS_TO_TICKS(50));  // NOLINT
+      if (recv_string.find("startup") != std::string::npos) break;
+      if (millis() - wait_start >= kDisplayStartupWaitMs) break;
       App.feed_wdt();
+      vTaskDelay(pdMS_TO_TICKS(drained == 0 ? 50 : 1));  // NOLINT
     }
-    ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", recv_string.find("startup") != std::string::npos ? "restarted" : "gave no startup message", millis() - wait_start);
-    App.safe_reboot();
+    const bool saw_startup = recv_string.find("startup") != std::string::npos;
+    ESP_LOGI(TAG, "Display %s after %" PRIu32 " ms", saw_startup ? "restarted" : "gave no startup message", millis() - wait_start);
+    // Only reboot after confirmed startup; rebooting/resetting while the TFT is still flashing can corrupt its HMI.
+    if (saw_startup) {
+      App.safe_reboot();
+    } else {
+      this->tft_startup_unconfirmed_ = true;
+      ESP_LOGE(TAG, "No display startup after upload; leaving ESP running so the display can finish writing");
+      return false;
+    }
   } else {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
     this->soft_reset_display();

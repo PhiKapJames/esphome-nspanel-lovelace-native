@@ -1,7 +1,72 @@
+#define HOST_REAL_SETUP
+#define TEST_DEVICE_MODE
 #include "panel_fixture.h"
 
 using namespace esphome;
 using namespace esphome::nspanel_lovelace;
+
+static void test_outage_debounce() {
+  auto *server = api::global_api_server;
+  Panel panel;
+  calls.clear();
+  server->state_subscribed = true;
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,10"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,20"));
+  auto extracted = panel.timeouts.extract("btnpr");
+  check(!extracted.empty(), "HA repeat callback was actually extracted before loss");
+  server->state_subscribed = false;
+  panel.loop();
+  server->state_subscribed = true;
+  panel.loop();
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,30"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,40"));
+  check(panel.timeouts.count("btnpr") == 1, "new HA repeat is pending before stale callback runs");
+  if (!extracted.empty()) extracted.mapped()();
+  check(calls.size() == 2 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}, {"brightness", "25"}} &&
+        calls[1].data == Data{{"entity_id", "light.test"}, {"brightness", "76"}} &&
+        panel.timeouts.count("btnpr") == 1,
+        "stale HA callback cannot dispatch or cancel a newer repeat");
+  panel.run_timeout();
+  check(calls.size() == 3 && calls[2].data == Data{{"entity_id", "light.test"}, {"brightness", "102"}},
+        "newer repeat still dispatches after stale callback");
+
+  server->state_subscribed = false;
+  panel.loop();
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,30"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,40"));
+  server->state_subscribed = true;
+  panel.run_timeout();
+  check(calls.size() == 3, "offline HA presses cannot arm a replay after reconnect");
+
+  auto card = panel.create_page<UnlockCard>("vault", "Vault", 10);
+  card->set_pin("1234");
+  card->set_destination("secret");
+  auto secret = panel.create_page<GridCard>("secret", "Secret", 10);
+  panel.page_mgr_.find_page("vault", true);
+  server->state_subscribed = false;
+  panel.feed(Panel::encode("event,buttonPress2,navigate.vault,cardUnlock-unlock,9999"));
+  panel.feed(Panel::encode("event,buttonPress2,navigate.vault,cardUnlock-unlock,1234"));
+  panel.feed(Panel::encode("event,buttonPress2,light.test,brightnessSlider,70"));
+  panel.run_timeout();
+  check(panel.page_mgr_.current_page() == secret && calls.size() == 3,
+        "offline HA press preserves pending local PIN retry");
+  panel.page_mgr_.find_page("vault", true);
+  panel.feed(Panel::encode("event,buttonPress2,navigate.uuid.secret,button"));
+  panel.page_mgr_.find_page("vault", true);
+  panel.feed(Panel::encode("event,buttonPress2,navigate.uuid.secret,button"));
+  panel.run_timeout();
+  check(panel.page_mgr_.current_page() == secret, "offline navigation repeat executes");
+
+  auto alarm = panel.create_entity("alarm_control_panel.test");
+  alarm->set_attribute(ha_attr_type::open_sensors, "door");
+  panel.feed(Panel::encode("event,buttonPress2,alarm_control_panel.test,opnSensorNotify"));
+  panel.feed(Panel::encode("event,buttonPress2,alarm_control_panel.test,opnSensorNotify"));
+  check(panel.timeouts.count("btnpr") == 1, "offline cached sensor popup repeat is queued");
+  panel.run_timeout();
+  check(!panel.timeouts.count("btnpr") && calls.size() == 3, "offline cached sensor popup repeat completes locally");
+  server->state_subscribed = true;
+}
 
 static void test_uart_recovery() {
   Panel panel;
@@ -222,6 +287,39 @@ static void test_popup_selection() {
   check(display.empty() && panel.popup_page_current_uuid_.empty(), "cached item from a different page cannot open popup");
 }
 
+static void test_media_source_subscription_refresh() {
+  api::APIServer server;
+  server.state_subscribed = true;
+  auto *previous_server = api::global_api_server;
+  api::global_api_server = &server;
+  Panel panel;
+  auto entity = panel.create_entity("media_player.test");
+  panel.create_page<EntitiesCard>("page")->add_item(std::make_shared<EntitiesCardEntityItem>("item", entity));
+  panel.setup();
+  server.deliver("media_player.test", "source_list", "['Radio','TV']");
+  server.deliver("media_player.test", "source", "Radio");
+  panel.frame("event,pageOpenDetail,popupInSel,uuid.item");
+  panel.submit_fixture_picker("item", entity.get());
+  display.clear();
+  server.deliver("media_player.test", "source", "TV");
+  panel.run_timeout("media_player.test");
+  check(!display.empty() && display.back().find("~media_player~TV~Radio?TV~") != std::string::npos,
+        "subscribed source refresh preserves exact current label and options");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.item,mode-media_player,0");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "media_player.test"}, {"source", "Radio"}},
+        "source refresh preserves exact dispatch mapping");
+  display.clear();
+  server.deliver("media_player.test", "source", "a");
+  panel.run_timeout("media_player.test");
+  display.clear();
+  server.deliver("media_player.test", "source", std::string("a\0b", 3));
+  panel.run_timeout("media_player.test");
+  check(!display.empty() && display.back().find("~media_player~a_b~Radio?TV~") != std::string::npos,
+        "embedded NUL source update refreshes full sanitized label");
+  api::global_api_server = previous_server;
+}
+
 static void test_light_effect_popup() {
   Panel panel;
   auto light = panel.create_entity("light.test");
@@ -234,6 +332,7 @@ static void test_light_effect_popup() {
   check(!display.empty() && display.front().find("entityUpdateDetail~uuid.light~") == 0, "light detail opens first");
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("entityUpdateDetail2~uuid.light~") == 0 &&
         display.front().find("~Pulse?Rainbow~") != std::string::npos, "effect button opens light options");
   calls.clear();
@@ -275,6 +374,7 @@ static void test_light_effect_popup() {
 
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("~Pulse?Sparkle~") != std::string::npos, "reopened picker shows new options");
   panel.frame("event,buttonPress2,uuid.light,mode-light,1");
   check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "light.test"}, {"effect", "Sparkle"}},
@@ -288,6 +388,7 @@ static void test_light_effect_popup() {
   calls.clear();
   display.clear();
   panel.on_entity_attribute_update_("light.test", "effect_list", "['Pulse','Rainbow']");
+  panel.loop();
   check(display == std::vector<std::string>{"current page"} && panel.popup_page_current_uuid_.empty() &&
         panel.debounce_state() == before_close && calls.empty(),
         "effects picker closes without changing the pending brightness repeat");
@@ -299,6 +400,7 @@ static void test_light_effect_popup() {
   panel.on_entity_attribute_update_("light.test", "effect_list", "['', '?', 'Pulse?Fast', '', 'Sea~Blue, Slow']");
   display.clear();
   panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+  panel.submit_fixture_picker("light", light.get());
   check(!display.empty() && display.front().find("~_?Pulse_Fast?Sea_Blue, Slow~") != std::string::npos,
         "effect labels preserve one slot per nonempty entry and escape TFT delimiters");
   for (const auto &[index, effect] : {std::pair{"0", "?"}, std::pair{"1", "Pulse?Fast"}, std::pair{"2", "Sea~Blue, Slow"}}) {
@@ -333,6 +435,7 @@ static void test_effect_utf8() {
     panel.run_timeout("light.test");
     display.clear();
     panel.frame("event,pageOpenDetail,popupInSel,uuid.light");
+    panel.submit_fixture_picker("light", light.get());
   };
   const auto tap = [&](int index, const std::string &effect) {
     calls.clear();
@@ -565,15 +668,28 @@ static void test_numeric_render() {
   media_card.render(buffer);
   check(buffer.find("media_player.test~~~~~0~") != std::string::npos, "bad media volume renders safe fallback");
 
-  const char *ranges[][4] = {{"200", "200", "200", "14"}, {"500", "153", "200", "14"}, {"-1", "66036", "200", "14"},
-      {"200", "201", "2147483647", "100"}, {"200", "201", "-2147483648", "0"}};
+  const char *ranges[][4] = {
+      // min_k, max_k, value_k, expected_slider (0=max_k/cool, 100=min_k/warm)
+      {"2000", "6500", "6500", "0"},
+      {"2000", "6500", "2000", "100"},
+      {"2000", "6500", "3000", "78"},
+      {"2000", "6500", "2147483647", "0"},   // clamp above max_k -> coolest
+      {"2000", "6500", "-2147483648", "disable"}, // invalid negative -> disabled
+      {"3000", "3000", "3000", "disable"},    // equal bounds -> disabled/predictable
+      {"0", "6500", "3000", "disable"},       // zero bound -> disabled
+      {"6500", "2000", "3000", "disable"},    // reversed bounds -> disabled
+  };
   for (const auto &[min, max, value, expected] : ranges) {
     Entity light("light.test");
-    light.set_attribute(ha_attr_type::min_mireds, min);
-    light.set_attribute(ha_attr_type::max_mireds, max);
-    light.set_attribute(ha_attr_type::color_temp, value);
-    check(light.get_attribute(ha_attr_type::color_temp) == expected,
-          std::string("mired conversion with bounds ") + min + ".." + max + " and value " + value);
+    light.set_attribute(ha_attr_type::min_color_temp_kelvin, min);
+    light.set_attribute(ha_attr_type::max_color_temp_kelvin, max);
+    light.set_attribute(ha_attr_type::color_temp_kelvin, value);
+    const auto slider = color_temp_kelvin_slider(
+        light.get_attribute(ha_attr_type::min_color_temp_kelvin),
+        light.get_attribute(ha_attr_type::max_color_temp_kelvin),
+        light.get_attribute(ha_attr_type::color_temp_kelvin));
+    check(slider == expected,
+          std::string("kelvin conversion with bounds ") + min + ".." + max + " and value " + value);
   }
 
   Panel panel;
@@ -716,9 +832,9 @@ static void test_details() {
     panel.command_buffer_ = "stale";
     panel.popup_page_current_uuid_ = "timer";
     const bool rendered = panel.render_popup_page_update_(&popup, true);
-    check(!rendered && display == std::vector<std::string>{"current page"} &&
-          !panel.interval && panel.command_buffer_.empty() && panel.popup_page_current_uuid_.empty(),
-          std::string("timer fallback without stale output: ") + bad);
+    check(!rendered && display.empty() &&
+          !panel.interval && panel.command_buffer_.empty() && panel.popup_page_current_uuid_ == "timer",
+          std::string("invalid timer opening leaves existing popup intact: ") + bad);
   }
   timer->set_attribute(ha_attr_type::duration, "1:02:03");
   display.clear();
@@ -1139,9 +1255,31 @@ static void test_chart_card_render() {
         "one byte past 275 in the header emits nothing");
 }
 
-// The cardChart sensor-refresh branch, driven through the real HA state
-// callback, debounce timeout, force flag and render queue (loop consumes the
-// flag into render_item_update_), not a direct ChartCard.render call.
+static void test_redundant_updates() {
+  Panel panel;
+  panel.create_entity("light.duplicate");
+  auto update = [&](const std::string &attribute, const std::string &value) {
+    panel.timeouts.erase("light.duplicate");
+    panel.on_entity_attribute_update_("light.duplicate", attribute, value);
+    return panel.timeouts.count("light.duplicate") != 0;
+  };
+  check(update("state", "on"), "changed state schedules redraw");
+  check(update("state", "on"), "identical state can recover an undelivered redraw");
+  check(update("brightness", "128"), "changed brightness schedules redraw");
+  check(update("brightness", "128"), "identical normalized brightness can recover an undelivered redraw");
+  check(update("color_mode", "a"), "changed attribute schedules redraw");
+  check(update("color_mode", std::string("a\0b", 3)), "embedded NUL attribute change schedules redraw");
+  check(update("color_mode", std::string("a\0b", 3)), "identical embedded NUL attribute can recover an undelivered redraw");
+  check(update("effect_list", "['One']"), "changed effects schedule redraw");
+  check(update("effect_list", "[\"One\"]"), "equivalent effects can recover an undelivered redraw");
+  panel.create_entity("select.duplicate");
+  panel.on_entity_attribute_update_("select.duplicate", "options", "['One']");
+  panel.timeouts.erase("select.duplicate");
+  panel.on_entity_attribute_update_("select.duplicate", "options", "[\"One\"]");
+  check(panel.timeouts.count("select.duplicate"), "equivalent options can recover an undelivered redraw");
+}
+
+// Exercise the chart refresh through the HA callback and debounce timeout.
 static void test_chart_refresh_scope() {
   Panel panel;
   auto in1 = panel.create_entity("sensor.in1");
@@ -1174,7 +1312,155 @@ static void test_chart_refresh_scope() {
         "cardPower still refreshes for any sensor update");
 }
 
+static std::string light_temperature_field() {
+  for (const auto &message : display) {
+    if (message.rfind("entityUpdateDetail~uuid.", 0) != 0) continue;
+    size_t start = 0;
+    for (int i = 0; i < 6; ++i) {
+      start = message.find('~', start);
+      if (start == std::string::npos) return "<missing>";
+      ++start;
+    }
+    return message.substr(start, message.find('~', start) - start);
+  }
+  return "<missing>";
+}
+
+static void test_light_temperature_refresh() {
+  Panel panel;
+  auto light = panel.create_entity("light.refresh");
+  auto page = panel.create_page<EntitiesCard>("refresh-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("refresh", light));
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp', 'rgb']");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.refresh");
+  check(light_temperature_field() == "disable", "missing bounds disable exact temperature field");
+  auto update = [&](const char *attribute, const std::string &value) {
+    display.clear();
+    panel.on_entity_attribute_update_("light.refresh", attribute, value);
+    panel.run_timeout("light.refresh");
+  };
+  update("min_color_temp_kelvin", "2000");
+  check(light_temperature_field() == "disable", "one late bound keeps temperature disabled");
+  update("max_color_temp_kelvin", "6500");
+  check(light_temperature_field() == "78", "late bounds refresh temperature to 78");
+  for (const char *invalid : {"garbage", "0", "-1", "2147483648"}) {
+    update("color_temp_kelvin", invalid);
+    check(light_temperature_field() == "disable", std::string("invalid current disables temperature: ") + invalid);
+    update("color_temp_kelvin", "3000");
+    check(light_temperature_field() == "78", "valid current restores temperature after invalid");
+  }
+  update("color_temp_kelvin", std::string("3000\0junk", 9));
+  check(light_temperature_field() == "disable", "embedded NUL current clears cached temperature");
+  update("color_temp_kelvin", "3000");
+  check(light_temperature_field() == "78", "valid current restores temperature after embedded NUL");
+  update("color_mode", "rgb");
+  check(light_temperature_field() == "unknown", "valid bounds in RGB mode advertise unknown temperature");
+  for (const char *mode : {"rgb", "color_temp"}) {
+    if (std::string(mode) == "color_temp") update("color_mode", mode);
+    for (const char *invalid : {"2000", "1000", "0", "bad", "2147483648"}) {
+      update("max_color_temp_kelvin", invalid);
+      check(light_temperature_field() == "disable", std::string("invalid bounds disable ") + mode + ": " + invalid);
+      calls.clear();
+      panel.frame("event,buttonPress2,uuid.refresh,colorTempSlider,50");
+      check(calls.empty(), "invalid bounds reject temperature action");
+      update("max_color_temp_kelvin", "6500");
+      check(light_temperature_field() == (std::string(mode) == "rgb" ? "unknown" : "78"),
+            "restored bounds restore temperature control");
+    }
+  }
+  check(color_temp_kelvin_slider(std::string("2000"), std::string("6500"), std::string("0")) == "disable",
+        "nonpositive current is rejected by slider helper");
+}
+
+static void test_light_color_temp_kelvin() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+
+  // Kelvin-only fixture enables and correctly positions temperature control.
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.light");
+  check(light_temperature_field() == "78",
+        "kelvin-only light renders slider at 78 for 3000K in 2000-6500K");
+
+  // Both slider endpoints send values within the actual light's supported range.
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.light,colorTempSlider,0");
+  check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
+        calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "6500"}},
+        "slider 0 sends max kelvin (cool end)");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.light,colorTempSlider,100");
+  check(calls.size() == 1 && calls.front().action == "light.turn_on" &&
+        calls.front().data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "2000"}},
+        "slider 100 sends min kelvin (warm end)");
+
+  // Different temperature ranges behave correctly.
+  Panel panel2;
+  auto light2 = panel2.create_entity("light.kitchen");
+  auto page2 = panel2.create_page<EntitiesCard>("kitchen-page");
+  page2->add_item(std::make_shared<EntitiesCardEntityItem>("kitchen", light2));
+  light2->set_state("on");
+  light2->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light2->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light2->set_attribute(ha_attr_type::min_color_temp_kelvin, "2700");
+  light2->set_attribute(ha_attr_type::max_color_temp_kelvin, "5000");
+  light2->set_attribute(ha_attr_type::color_temp_kelvin, "2700");
+  display.clear();
+  panel2.frame("event,pageOpenDetail,popupLight,uuid.kitchen");
+  check(light_temperature_field() == "100",
+        "2700K in 2700-5000K renders slider at warm end");
+
+  // Receiving current value before limits produces same final result as limits first.
+  Panel panel3;
+  auto light3 = panel3.create_entity("light.late");
+  auto page3 = panel3.create_page<EntitiesCard>("late-page");
+  page3->add_item(std::make_shared<EntitiesCardEntityItem>("late", light3));
+  light3->set_state("on");
+  light3->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light3->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light3->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  light3->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light3->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  display.clear();
+  panel3.frame("event,pageOpenDetail,popupLight,uuid.late");
+  check(light_temperature_field() == "78",
+        "value before limits produces same slider position once limits arrive");
+
+  // Missing or invalid attributes leave the control in a predictable state.
+  Panel panel4;
+  auto light4 = panel4.create_entity("light.bad");
+  auto page4 = panel4.create_page<EntitiesCard>("bad-page");
+  page4->add_item(std::make_shared<EntitiesCardEntityItem>("bad", light4));
+  light4->set_state("on");
+  light4->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light4->set_attribute(ha_attr_type::color_mode, "color_temp");
+  // No kelvin attrs set - control should be disabled/predictable
+  display.clear();
+  panel4.frame("event,pageOpenDetail,popupLight,uuid.bad");
+  check(light_temperature_field() == "disable",
+        "missing kelvin attrs leave temperature control disabled");
+  calls.clear();
+  panel4.frame("event,buttonPress2,uuid.bad,colorTempSlider,50");
+  check(calls.empty(), "missing/invalid kelvin attrs do not produce service call");
+}
+
 int main() {
+  api::APIServer server;
+  server.state_subscribed = true;
+  api::global_api_server = &server;
+  test_outage_debounce();
   test_uart_recovery();
   test_service_tile();
   test_long_sleep_timeout();
@@ -1182,7 +1468,10 @@ int main() {
   test_wire();
   test_button_validation();
   test_popup_selection();
+  test_media_source_subscription_refresh();
   test_light_effect_popup();
+  test_light_color_temp_kelvin();
+  test_light_temperature_refresh();
   test_effect_utf8();
   test_cover_popup();
   test_details();
@@ -1193,6 +1482,7 @@ int main() {
   test_unlock_card_press();
   test_pin_trace_redacted_but_callback_raw();
   test_chart_card_render();
+  test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
   return failures != 0;
