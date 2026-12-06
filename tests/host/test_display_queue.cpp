@@ -2244,5 +2244,29 @@ int main() {
     check(p.tx == wire, "canceled light effect picker keeps Kelvin clear refresh on popupLight");
     host_millis = saved_millis;
   }
+  // Weather card row: condition icon + temperature in the value field.
+  {
+    auto weather = std::make_shared<Entity>("weather.lab", "weather");
+    weather->set_state("sunny");
+    weather->set_attribute(ha_attr_type::temperature, "21.5");
+    weather->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem item("w", weather);
+    const std::string expected = std::string("text~uuid.w~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
+    check(item.render() == expected, "weather card row renders condition icon plus temperature");
+
+    auto missing = std::make_shared<Entity>("weather.missing", "weather");
+    missing->set_state("sunny");
+    EntitiesCardEntityItem missing_item("m", missing);
+    const std::string expected_missing = std::string("text~uuid.m~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
+    check(missing_item.render() == expected_missing, "weather card row with missing temperature renders icon only");
+
+    auto unknown = std::make_shared<Entity>("weather.unknown", "weather");
+    unknown->set_state("frob");
+    unknown->set_attribute(ha_attr_type::temperature, "18.0");
+    unknown->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem unknown_item("u", unknown);
+    const std::string expected_unknown = std::string("text~uuid.u~") + CHAR8_CAST(icon_t::alert_circle_outline) + "~63878~~18.0\302\260C";
+    check(unknown_item.render() == expected_unknown, "weather card row with unknown condition uses default icon");
+  }
   return failures ? 1 : 0;
 }
