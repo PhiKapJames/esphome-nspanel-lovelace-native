@@ -145,13 +145,11 @@ void NSPanelLovelace::setup() {
     else if (entity->is_type(entity_type::sensor) ||
         entity->is_type(entity_type::binary_sensor)) {
       add_state_subscription = true;
-      // if (!entity->is_icon_value_overridden()) {
-        this->subscribe_homeassistant_state_attr(
-            &NSPanelLovelace::on_entity_attribute_update_, 
-            entity_id, to_string(ha_attr_type::device_class));
-      // }
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
+          entity_id, to_string(ha_attr_type::device_class));
+      this->subscribe_homeassistant_state_attr(
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::unit_of_measurement));
     }
     else if (entity->is_type(entity_type::cover)) {
@@ -627,7 +625,6 @@ bool NSPanelLovelace::process_data_() {
 
   // Wait until all data comes in
   if (at - 4 < length) {
-    //    ESP_LOGD(TAG, "Message (%d/%d): 0x%02x", at - 3, length, new_byte);
     return true;
   }
 
@@ -714,7 +711,6 @@ void NSPanelLovelace::process_command_(const std::string &message) {
     this->esp_sleep_timeout_ms_ = 0;
     this->esp_sleep_handoff_pending_ = false;
     this->esp_sleep_cancel_pending_ = false;
-    //std::string page = tokens.at(2);
     this->lifecycle_screensaver_due_ = true;
     ++this->lifecycle_screensaver_generation_;
     this->lifecycle_screensaver_checked_revision_ = this->display_queue_revision_ - 1;

@@ -150,8 +150,6 @@ inline double value_or_default(const StringT &str, double default_value) {
 }
 
 inline uint16_t rgb_dec565(uint8_t red, uint8_t green, uint8_t blue) {
-  // if type(rgb_color) is str:
-  //     rgb_color = apis.ha_api.render_template(rgb_color)
   return ((red >> 3) << 11) | ((green >> 2) << 5) | ((blue >> 3));
 }
 
@@ -162,11 +160,8 @@ inline std::vector<uint8_t> hsv2rgb(double h, double s, double v) {
     return {val,val,val};
   }
 
-  // h = h >= 360.0 ? 0.0 : (h / 60.0);
-  // auto i = static_cast<uint32_t>(h);
   auto i = static_cast<uint32_t>(h * 6.0);
-  double 
-      // f = h - i,
+  double
       f = (h * 6.0) - i,
       p = v * (1.0 - s),
       q = v * (1.0 - (s * f)),

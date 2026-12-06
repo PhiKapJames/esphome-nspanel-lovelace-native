@@ -64,9 +64,6 @@ Entity::Entity(const std::string &entity_id, const char *type) :
 }
 
 void Entity::add_subscriber(IEntitySubscriber *const target) {
-  // for (auto t : this->targets_) {
-  //     if (t == target) return;
-  // }
   this->targets_.push_back(target);
 }
 
@@ -77,9 +74,6 @@ bool Entity::remove_subscriber(const IEntitySubscriber *const target) {
       return true;
     }
   }
-  // this->targets_.erase(
-  //     std::remove(this->targets_.begin(), this->targets_.end(), target),
-  //     this->targets_.end());
   return false;
 }
 
