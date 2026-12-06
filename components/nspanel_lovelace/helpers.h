@@ -457,7 +457,8 @@ inline bool decode_ha_list_escape(const std::string &value, size_t &pos, size_t 
 }
 
 // Return the length of one well-formed UTF-8 scalar, or zero on invalid input.
-inline size_t utf8_scalar_size(const std::string &s, size_t pos) {
+template<typename StringT = std::string>
+inline size_t utf8_scalar_size(const StringT &s, size_t pos) {
   if (pos >= s.size()) return 0;
   const auto lead = static_cast<unsigned char>(s[pos]);
   if (lead < 0x80) return 1;
@@ -479,8 +480,17 @@ inline size_t utf8_scalar_size(const std::string &s, size_t pos) {
 // UTF-8 without partial commit. Bounded to max_items items and max_item_bytes
 // per item. An empty decoded item (including a bare None inside a list) is
 // rejected rather than silently dropped.
-inline bool parse_ha_list(const std::string &value, std::vector<std::string> &out,
-                          size_t max_items = 15, size_t max_item_bytes = 256) {
+//
+// truncate: when true, a list with more than max_items items keeps the first
+// max_items and ignores the rest (success); when false (default), excess items
+// fail closed. Malformed input among the kept items always fails closed.
+// Raw C0 control bytes (NUL, LF, CR, ...) inside quoted items are rejected;
+// escaped sequences such as \\n remain allowed.
+template<typename OutVec = std::vector<std::string>>
+inline bool parse_ha_list(const std::string &value, OutVec &out,
+                          size_t max_items = 15, size_t max_item_bytes = 256,
+                          bool truncate = false) {
+  using StrT = typename OutVec::value_type;
   out.clear();
   size_t first = value.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) return true; // empty/whitespace
@@ -490,7 +500,7 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
   if (trimmed.front() != '[' || trimmed.back() != ']') return false;
   std::string inner = trimmed.substr(1, trimmed.size() - 2);
 
-  auto valid_utf8 = [](const std::string &s) -> bool {
+  auto valid_utf8 = [](const auto &s) -> bool {
     size_t p = 0;
     while (p < s.size()) {
       size_t len = utf8_scalar_size(s, p);
@@ -500,11 +510,11 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
     return true;
   };
 
-  auto parse_quoted = [&](size_t &idx, std::string &result) -> bool {
+  auto parse_quoted = [&](size_t &idx, StrT &result) -> bool {
     if (idx >= inner.size() || (inner[idx] != '\'' && inner[idx] != '"')) return false;
     char quote = inner[idx];
     idx++;
-    std::string decoded;
+    StrT decoded;
     while (idx < inner.size() && inner[idx] != quote) {
       char c = inner[idx];
       char bytes[4];
@@ -528,6 +538,9 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
       } else {
         size_t scalar_len = utf8_scalar_size(inner, idx);
         if (scalar_len == 0) return false;
+        // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items.
+        // Escaped sequences such as \\n remain allowed via the escape path above.
+        if (scalar_len == 1 && static_cast<unsigned char>(inner[idx]) < 0x20) return false;
         for (size_t k = 0; k < scalar_len; ++k) bytes[k] = inner[idx + k];
         length = scalar_len;
         idx += scalar_len;
@@ -543,7 +556,7 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
     return true;
   };
 
-  std::vector<std::string> result;
+  OutVec result;
   size_t i = 0;
   auto skipws = [&]() {
     while (i < inner.size() && (inner[i] == ' ' || inner[i] == '\t' ||
@@ -568,10 +581,13 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
       expect_item = true;
       continue;
     }
-    if (item_count >= max_items) return false;
+    if (item_count >= max_items) {
+      if (truncate) break;
+      return false;
+    }
     ++item_count;
 
-    std::string item;
+    StrT item;
     if (inner[i] == '<') {
       size_t colon = inner.find(':', i);
       if (colon == std::string::npos) return false;
@@ -599,7 +615,7 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
                                     inner[i2] == '\r' || inner[i2] == '\n'))
         ++i2;
       if (i2 >= inner.size()) return false;
-      std::string val;
+      StrT val;
       if (!parse_quoted(i2, val)) return false;
       while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
                                     inner[i2] == '\r' || inner[i2] == '\n'))
@@ -609,7 +625,7 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
       i = i2;
       item = std::move(val);
     } else if (inner[i] == '\'' || inner[i] == '"') {
-      std::string val;
+      StrT val;
       if (!parse_quoted(i, val)) return false;
       item = std::move(val);
     } else {

@@ -450,7 +450,7 @@ protected:
     Entity *picker_entity = nullptr;
     Page *picker_page = nullptr;
     std::string picker_uuid{};
-    std::vector<std::string> picker_options;
+    psram_vector<psram_string> picker_options;
     bool picker_stale = false;
     bool picker_refresh = false;
     bool picker_timeout = false;
@@ -497,7 +497,7 @@ protected:
   uint32_t picker_restore_checked_revision_ = 0;
   uint32_t picker_restore_timeout_generation_ = 0;
   std::string submitted_picker_uuid_;
-  std::vector<std::string> submitted_picker_options_;
+  psram_vector<psram_string> submitted_picker_options_;
   bool submitted_picker_invalid_ = false;
   bool submitted_popup_known_ = false;
   bool force_current_page_update_ = false;

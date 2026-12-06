@@ -68,8 +68,8 @@ public:
     return val.empty() ? default_value : val;
   }
   void set_attribute(ha_attr_type attr, const std::string &value);
-  const std::vector<std::string> &get_effects() const { return effects_; }
-  const std::vector<std::string> &get_selection_options() const { return selection_options_; }
+  const psram_vector<psram_string> &get_effects() const { return effects_; }
+  const psram_vector<psram_string> &get_selection_options() const { return selection_options_; }
 
   void set_ha_service(const std::string &service,
                       const std::map<std::string, std::string> &data,
@@ -79,8 +79,8 @@ public:
   const std::map<std::string, std::string> &get_ha_service_data_template() const { return ha_service_data_template_; }
 
 protected:
-  std::vector<std::string> effects_;
-  std::vector<std::string> selection_options_;
+  psram_vector<psram_string> effects_;
+  psram_vector<psram_string> selection_options_;
   std::string entity_id_;
   const char *type_ = nullptr;
   bool type_overridden_ = false;

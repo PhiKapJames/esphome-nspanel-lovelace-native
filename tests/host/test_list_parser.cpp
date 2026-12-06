@@ -281,6 +281,46 @@ int main() {
     bool ok = parse_ha_list(R"(['Warm\xa0White'])", out);
     check(ok && out.size() == 1, "parse_ha_list: hex escape accepted");
   }
+  // truncate policy: 16 valid items -> first 15 kept
+  {
+    std::string list = "[";
+    for (int i = 0; i < 16; ++i) {
+      if (i) list += ",";
+      list += "'a'";
+    }
+    list += "]";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out, 15, 256, true);
+    check(ok && out.size() == 15, "parse_ha_list: truncate keeps first 15 of 16");
+  }
+  // truncate policy: malformed 5th still fails closed
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a','b','c','d','']", out, 15, 256, true);
+    check(!ok && out.empty(), "parse_ha_list: truncate malformed 5th fails closed");
+  }
+  // raw control char inside quoted item rejected (LF)
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['Pulse','Raw\nBreak','Rainbow']", out);
+    check(!ok && out.empty(), "parse_ha_list: raw LF in quoted item rejected");
+  }
+  // raw control char NUL rejected
+  {
+    std::string list = "['Pulse','Raw";
+    list += std::string(1, '\0');
+    list += "Break','Rainbow']";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out);
+    check(!ok && out.empty(), "parse_ha_list: raw NUL in quoted item rejected");
+  }
+  // escaped \\n stays allowed
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['Line\nBreak'])", out);
+    check(ok && out.size() == 1 && out[0] == std::string("Line\nBreak"),
+          "parse_ha_list: escaped LF stays allowed");
+  }
 
   printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,
          failures == 1 ? "" : "s");

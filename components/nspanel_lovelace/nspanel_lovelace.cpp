@@ -1454,19 +1454,21 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
 void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item, bool opening) {
   if(item == nullptr) return;
 
-  const auto label = [](const std::string &value) {
+  const auto label = [](const auto &value) {
+    const std::string v(value.data(), value.size());
     std::string result;
-    for (size_t pos = 0; pos < value.size();) {
-      const auto len = utf8_scalar_size(value, pos);
+    for (size_t pos = 0; pos < v.size();) {
+      const auto len = utf8_scalar_size(v, pos);
       if (len == 0 || result.size() + len > 40) break;
-      const char c = value[pos];
+      const char c = v[pos];
       if (len == 1 && (c == '?' || c == SEPARATOR || static_cast<unsigned char>(c) < 32 || c == 127)) result += '_';
-      else result.append(value, pos, len);
+      else result.append(v, pos, len);
       pos += len;
     }
     return result;
   };
-  auto state = item->get_state();
+  const std::string &state_src = item->get_state();
+  psram_string state(state_src.data(), state_src.size());
   psram_string options;
   const bool submitted = !opening && this->submitted_popup_known_ && !this->submitted_picker_invalid_ &&
       this->submitted_picker_entity_ == item->get_entity() && this->submitted_picker_uuid_ == item->get_uuid();
@@ -1474,13 +1476,19 @@ void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item,
       (item->is_type(entity_type::light) ? item->get_entity()->get_effects() : item->get_entity()->get_selection_options());
   for (const auto &value : values) {
     if (!options.empty()) options += '?';
-    options.append(label(value));
+    {
+      std::string lbl = label(value);
+      options.append(lbl.data(), lbl.size());
+    }
   }
   if (item->is_type(entity_type::media_player)) {
     const auto &source = item->get_attribute(ha_attr_type::source);
     state.assign(source.data(), source.size());
   }
-  state = label(state);
+  {
+    std::string lbl = label(state);
+    state.assign(lbl.data(), lbl.size());
+  }
 
   this->command_buffer_
     // entityUpdateDetail2~
@@ -2432,7 +2440,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::select_source,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::source), source_list.at(index)}
+        {to_string(ha_attr_type::source), std::string(source_list.at(index))}
       }});
   }
   // light cards
@@ -2637,7 +2645,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::select_option,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::option), options.at(static_cast<size_t>(index))}
+        {to_string(ha_attr_type::option), std::string(options.at(static_cast<size_t>(index)))}
       }});
   }
   // light
@@ -2658,7 +2666,7 @@ void NSPanelLovelace::process_button_press_(
       ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
-        {to_string(ha_attr_type::effect), effects.at(static_cast<size_t>(index))}
+        {to_string(ha_attr_type::effect), std::string(effects.at(static_cast<size_t>(index)))}
       }});
   }
   // timer card
@@ -2788,7 +2796,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
   if (ha_attr == ha_attr_type::unknown) return;
 
   const auto previous_effects = ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light) ?
-      entity->get_effects() : std::vector<std::string>{};
+      entity->get_effects() : psram_vector<psram_string>{};
   if (ha_attr == ha_attr_type::effect_list && entity->is_type(entity_type::light)) {
     entity->set_attribute(ha_attr, attr_value);
     if (this->picker_connection_lost_ && this->observe_picker_connection_() &&
@@ -2844,7 +2852,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
   if (indexed_list && this->observe_picker_connection_() &&
       std::find(this->fresh_picker_lists_.begin(), this->fresh_picker_lists_.end(), entity) == this->fresh_picker_lists_.end())
     this->fresh_picker_lists_.push_back(entity);
-  const auto previous = indexed_list ? entity->get_selection_options() : std::vector<std::string>{};
+  const auto previous = indexed_list ? entity->get_selection_options() : psram_vector<psram_string>{};
   if (ha_attr == ha_attr_type::state) {
     entity->set_state(attr_value);
   } else if (ha_attr != ha_attr_type::effect_list || !entity->is_type(entity_type::light)) {

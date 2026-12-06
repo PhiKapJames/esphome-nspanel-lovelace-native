@@ -268,13 +268,19 @@ static std::vector<std::string> parse_effects(const std::string &value, bool bou
 }
 
 void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
-  if (attr == ha_attr_type::effect_list) effects_ = parse_effects(value);
+  if (attr == ha_attr_type::effect_list) {
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) effects_ = std::move(parsed);
+    else effects_.clear();
+  }
   const bool selection_list =
       (attr == ha_attr_type::options && (is_type(entity_type::select) || is_type(entity_type::input_select))) ||
       (attr == ha_attr_type::source_list && is_type(entity_type::media_player));
   auto &slot = attributes_[static_cast<size_t>(attr)];
   if (selection_list) {
-    selection_options_ = parse_effects(value, true);
+    psram_vector<psram_string> parsed;
+    if (parse_ha_list(value, parsed, 15, 256, true)) selection_options_ = std::move(parsed);
+    else selection_options_.clear();
     slot.clear();
     if (value.empty() || value == "None" || value == "none" || this->enable_notifications_)
       this->notify_attribute_change(attr, slot);
