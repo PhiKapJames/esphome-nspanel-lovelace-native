@@ -13,7 +13,7 @@ status=0
 # The weather panel tests compare production date keys against localtime under
 # a known timezone.
 export TZ=UTC
-for test in test_helpers test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_upload_response test_upload_http test_upload_job test_upload_worker test_upload_worker_idf test_upload_staging test_upload_reply test_upload_startup test_upload_admission test_upload_session test_upload_uart_transport test_upload_end test_upload_baud_fallback; do
+for test in test_helpers test_list_storage test_list_parser test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_upload_response test_upload_http test_upload_job test_upload_worker test_upload_worker_idf test_upload_staging test_upload_reply test_upload_startup test_upload_admission test_upload_session test_upload_uart_transport test_upload_end test_upload_baud_fallback; do
   echo "--- $test ---"
   want_json=no
   json_flags=""
