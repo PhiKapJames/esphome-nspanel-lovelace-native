@@ -64,9 +64,6 @@ Entity::Entity(const std::string &entity_id, const char *type) :
 }
 
 void Entity::add_subscriber(IEntitySubscriber *const target) {
-  // for (auto t : this->targets_) {
-  //     if (t == target) return;
-  // }
   this->targets_.push_back(target);
 }
 
@@ -77,9 +74,6 @@ bool Entity::remove_subscriber(const IEntitySubscriber *const target) {
       return true;
     }
   }
-  // this->targets_.erase(
-  //     std::remove(this->targets_.begin(), this->targets_.end(), target),
-  //     this->targets_.end());
   return false;
 }
 
@@ -101,7 +95,7 @@ void Entity::set_entity_id(const std::string &entity_id) {
 
   if (!this->type_overridden_) {
     if (!this->set_type(get_entity_type(this->entity_id_))) {
-      // todo: should we be setting a fallback type?
+      // Unknown domains render as plain text.
       this->type_ = entity_type::text;
     }
   }

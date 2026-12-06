@@ -54,9 +54,17 @@ def brace_slice(text, signature):
     raise ValueError('unbalanced braces for ' + signature)
 
 upload_end_fn = brace_slice(upload, 'bool NSPanelLovelace::upload_end_(')
-extracted.append('#ifdef USE_NSPANEL_TFT_UPLOAD\n' + upload[upload_start:upload_end]
+upload_by_chunks_fn = brace_slice(upload, 'int NSPanelLovelace::upload_by_chunks_(')
+upload_full_fn = brace_slice(upload, 'bool NSPanelLovelace::upload_tft(')
+# Full upload needs the UART helpers that are normally compiled in the main TU.
+send_cmd = brace_slice(source, 'void NSPanelLovelace::send_nextion_command_(')
+recv_ret = brace_slice(source, 'uint16_t NSPanelLovelace::recv_ret_string_(')
+extracted.append('#if defined(USE_NSPANEL_TFT_UPLOAD) && !defined(HOST_EXTRACT_UPLOAD_FULL)\n' + upload[upload_start:upload_end]
                  + '  return true;\n#endif\n}\n#endif\n'
-                 + '#ifdef HOST_EXTRACT_UPLOAD_END\n' + upload_end_fn + '\n#endif')
+                 + '#ifdef HOST_EXTRACT_UPLOAD_FULL\n'
+                 + send_cmd + '\n' + recv_ret + '\n'
+                 + upload_by_chunks_fn + '\n' + upload_full_fn + '\n' + upload_end_fn + '\n#endif\n'
+                 + '#if defined(HOST_EXTRACT_UPLOAD_END) && !defined(HOST_EXTRACT_UPLOAD_FULL)\n' + upload_end_fn + '\n#endif')
 # The native-weather timing bounds are file-scope constants in the component;
 # extract them verbatim so the host methods use the production values.
 constants = re.search(r'#ifdef USE_NSPANEL_NATIVE_WEATHER\n(.*?)\n#endif', source, re.S)

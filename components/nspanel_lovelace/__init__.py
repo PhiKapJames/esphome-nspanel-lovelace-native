@@ -130,7 +130,7 @@ CONF_SCREENSAVER_WEATHER = "weather"
 CONF_SCREENSAVER_WEATHER_RESTART_AFTER_STALL = "restart_after_forecast_stall"
 CONF_SCREENSAVER_STATUS_ICON_LEFT = "status_icon_left"
 CONF_SCREENSAVER_STATUS_ICON_RIGHT = "status_icon_right"
-CONF_SCREENSAVER_STATUS_ICON_ALT_FONT = "alt_font" # todo: to_code
+CONF_SCREENSAVER_STATUS_ICON_ALT_FONT = "alt_font"
 CONF_SCREENSAVER_DOUBLE_TAP_TO_UNLOCK = "double_tap_to_unlock"
 CONF_SCREENSAVER_WEATHER_ICON_COLOR = "icon_color"
 
@@ -1291,7 +1291,6 @@ def emit_cards(nspanel, config, ctx, screensaver_uuid) -> None:
                 f"{unique_ptr.template(NavigationItem)}({navright_statement})"))
             cg.add(card_class.set_nav_right(cg.global_ns.class_(navright_variable)))
 
-        # todo: create qr page specific function
         if card_config[CONF_CARD_TYPE] == CARD_QR:
             if CONF_CARD_QR_TEXT in card_config:
                 cg.add(card_class.set_qr_text(card_config[CONF_CARD_QR_TEXT]))
@@ -1532,6 +1531,11 @@ async def to_code(config):
 
     # TODO: check that upload_tft() function is not used anywhere
     if enable_tft_upload:
+        # Audit (2026-12-05): upload_tft() is guarded by #ifdef USE_NSPANEL_TFT_UPLOAD in
+        # nspanel_lovelace_upload_idf.cpp and referenced from the header; the flag must reach
+        # every TU that compiles/calls it. add_define() (cg/core) left the symbol undefined at
+        # link (FIXME below, reproduced historically), so we emit a global build flag instead.
+        # Do not switch back to add_define without a clean link of upload-enabled configs.
         # FIXME when using add_define, the code wont build because of
         #       an undefined reference to 'upload_tft' during linking
         # cg.add_define("USE_NSPANEL_TFT_UPLOAD")

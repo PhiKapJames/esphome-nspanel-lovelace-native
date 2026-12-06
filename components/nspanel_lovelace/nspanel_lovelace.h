@@ -278,7 +278,6 @@ public:
    * Softreset the Nextion
    */
   void soft_reset_display() {
-    // this->send_nextion_command_("rest"); // only for stock FW
     gpio_set_level(GPIO_NUM_4, 1);
     vTaskDelay(pdMS_TO_TICKS(1000));
     gpio_set_level(GPIO_NUM_4, 0);

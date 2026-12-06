@@ -38,9 +38,12 @@
 #endif
 #define GPIO_NUM_4 4
 #define pdMS_TO_TICKS(n) (n)
-inline void gpio_set_level(int, int) {}
+inline int host_gpio_high_calls = 0;
+inline void gpio_set_level(int, int level) { if (level) ++host_gpio_high_calls; }
 static std::function<void(int)> host_delay_hook;
 inline void vTaskDelay(int ms) { if (host_delay_hook) host_delay_hook(ms); }
+inline void delay(uint32_t ms) { if (host_delay_hook) host_delay_hook(static_cast<int>(ms)); }
+inline void yield() {}
 static std::function<void(uint8_t)> host_read_byte_hook;
 
 #include "host_time.h"
@@ -110,8 +113,9 @@ struct Component {
 namespace uart {
 struct UARTComponent {
   uint32_t baud_rate{115200};
+  std::vector<uint32_t> baud_history;
   uint32_t get_baud_rate() const { return baud_rate; }
-  void set_baud_rate(uint32_t b) { baud_rate = b; }
+  void set_baud_rate(uint32_t b) { baud_rate = b; baud_history.push_back(b); }
   void load_settings() {}
 };
 struct UARTDevice {
@@ -137,8 +141,13 @@ uint32_t millis() { return static_cast<uint32_t>(host_millis); }
 uint64_t millis_64() { return host_millis; }
 int host_reboot_calls = 0;
 int host_feed_wdt_calls = 0;
+// Opt-in: lets a test drive a feed-only wait loop (no delays) through fake time.
+bool host_feed_wdt_advances_time = false;
 struct HostApp {
-  void feed_wdt() { ++host_feed_wdt_calls; }
+  void feed_wdt() {
+    ++host_feed_wdt_calls;
+    if (host_feed_wdt_advances_time && host_delay_hook) host_delay_hook(1);
+  }
   std::function<void()> teardown;
   void safe_reboot() {
     ++host_reboot_calls;
@@ -147,8 +156,9 @@ struct HostApp {
 } App;
 #ifdef USE_NSPANEL_TFT_UPLOAD
 namespace network {
-int connectivity_checks = 0;
-bool is_connected() { ++connectivity_checks; return false; }
+inline int connectivity_checks = 0;
+inline bool connected = false;
+bool is_connected() { ++connectivity_checks; return connected; }
 }
 #endif
 namespace api {

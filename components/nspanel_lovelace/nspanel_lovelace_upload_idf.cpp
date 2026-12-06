@@ -24,38 +24,6 @@ namespace esphome {
 namespace nspanel_lovelace {
 static const char *const TAG = "nspanel_lovelace_upload";
 
-// esp_err_t _http_event_handler(esp_http_client_event_t *evt) {
-//   switch (evt->event_id) {
-//   case HTTP_EVENT_ERROR:
-//     ESP_LOGD(TAG, "HTTP_EVENT_ERROR");
-//     break;
-//   case HTTP_EVENT_ON_CONNECTED:
-//     ESP_LOGD(TAG, "HTTP_EVENT_ON_CONNECTED");
-//     break;
-//   case HTTP_EVENT_HEADER_SENT:
-//     ESP_LOGD(TAG, "HTTP_EVENT_HEADER_SENT");
-//     break;
-//   case HTTP_EVENT_ON_HEADER:
-//     ESP_LOGD(
-//         TAG, "HTTP_EVENT_ON_HEADER, key=%s, value=%s", evt->header_key,
-//         evt->header_value);
-//     break;
-//   case HTTP_EVENT_ON_DATA:
-//     ESP_LOGD(TAG, "HTTP_EVENT_ON_DATA, len=%d", evt->data_len);
-//     break;
-//   case HTTP_EVENT_ON_FINISH:
-//     ESP_LOGD(TAG, "HTTP_EVENT_ON_FINISH");
-//     break;
-//   case HTTP_EVENT_DISCONNECTED:
-//     ESP_LOGI(TAG, "HTTP_EVENT_DISCONNECTED");
-//     break;
-//   // case HTTP_EVENT_REDIRECT:
-//   //   ESP_LOGD(TAG, "HTTP_EVENT_REDIRECT");
-//   //   break;
-//   }
-//   return ESP_OK;
-// }
-
 int NSPanelLovelace::upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start) {
   if (this->tft_size_ < 4096 || range_start >= this->tft_size_) {
     ESP_LOGE(TAG, "Invalid upload range: start=%" PRIu32 " size=%zu", range_start, this->tft_size_);
@@ -298,7 +266,6 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
         this->default_baud_rate_);
       this->parent_->set_baud_rate(this->default_baud_rate_);
       this->parent_->load_settings();
-      // return this->upload_end_(false);
     }
   }
 
@@ -307,7 +274,6 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   ESP_LOGD(TAG, "Free heap: %" PRIu32, esp_get_free_heap_size());
   esp_http_client_config_t config = {};
   config.url = url.c_str();
-  // config.host = nullptr;
   config.cert_pem = nullptr;
   config.method = HTTP_METHOD_HEAD;
   // Under the 5 s task watchdog: a longer wait on a stalled or unreachable server reboots the ESP mid-upload
@@ -317,7 +283,6 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   config.max_redirection_count = 10;
   config.is_async = false;
   config.keep_alive_enable = true;
-  // config.event_handler = _http_event_handler;
 
   // Initialize the HTTP client with the configuration
   esp_http_client_handle_t http_client = esp_http_client_init(&config);
