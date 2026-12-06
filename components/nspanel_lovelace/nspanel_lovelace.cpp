@@ -117,10 +117,10 @@ void NSPanelLovelace::setup() {
         entity_id, to_string(ha_attr_type::color_temp_kelvin));
       // need to subscribe to brightness to know if brightness is supported
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::brightness));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::effect_list));
     }
     else if (entity->is_type(entity_type::switch_) ||
@@ -148,16 +148,16 @@ void NSPanelLovelace::setup() {
     else if (entity->is_type(entity_type::cover)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::device_class));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::supported_features));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::current_position));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::current_tilt_position));
     }
     else if (entity->is_type(entity_type::alarm_control_panel)) {
@@ -187,93 +187,93 @@ void NSPanelLovelace::setup() {
     else if (entity->is_type(entity_type::climate)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::temperature));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::current_temperature));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::target_temp_high));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::target_temp_low));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::target_temp_step));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::min_temp));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::max_temp));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::hvac_action));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::preset_modes));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::swing_modes));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::fan_modes));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::hvac_modes));
     }
     else if (entity->is_type(entity_type::media_player)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::supported_features));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::media_content_type));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::media_title));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::media_artist));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::volume_level));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::shuffle));
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::source));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::source_list));
     }
     else if (entity->is_type(entity_type::select) ||
         entity->is_type(entity_type::input_select)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::options));
     }
     else if (entity->is_type(entity_type::number) ||
         entity->is_type(entity_type::input_number)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::min));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::max));
     }
     else if (entity->is_type(entity_type::weather)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::temperature));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::temperature_unit));
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_,
@@ -294,16 +294,16 @@ void NSPanelLovelace::setup() {
     else if (entity->is_type(entity_type::fan)) {
       add_state_subscription = true;
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::percentage_step));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::percentage));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::preset_modes));
       this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_, 
+          &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::preset_mode));
     }
 
@@ -514,7 +514,7 @@ void NSPanelLovelace::on_page_item_added_callback(const std::shared_ptr<PageItem
     if (!found) {
       auto& stateful_item = (const std::shared_ptr<StatefulPageItem>&)item;
       this->stateful_page_items_.push_back(stateful_item);
-      ESP_LOGV(TAG, "Adding stateful item uuid.%s %s", 
+      ESP_LOGV(TAG, "Adding stateful item uuid.%s %s",
         item_uuid.c_str(),
         stateful_item->get_entity_id().c_str());
     }
@@ -571,7 +571,7 @@ void NSPanelLovelace::set_display_dim(uint8_t inactive, uint8_t active) {
   }
 
   if (save_state) this->save_state_();
-  
+
   this->command_buffer_
     .assign("dimmode").append(1, SEPARATOR)
     // brightness when inactive (after timeout reached)
@@ -581,7 +581,7 @@ void NSPanelLovelace::set_display_dim(uint8_t inactive, uint8_t active) {
     // background colour when active (not screensaver background, defaults to ha-dark)
     .append(esphome::to_string(6371)).append(2, SEPARATOR)
     .append(esphome::to_string(this->global_vertical_ui_ ? 1 : 0));
-  
+
   this->dim_pending_ = !this->send_buffered_command_(false, false, true);
 }
 
@@ -1224,7 +1224,7 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
   auto entity = item->get_entity();
   auto &supported_modes = entity->get_attribute(ha_attr_type::supported_color_modes);
   bool enable_color_wheel = entity->is_state(entity_state::on) &&
-      (contains_value(supported_modes, ha_attr_color_mode::xy) || 
+      (contains_value(supported_modes, ha_attr_color_mode::xy) ||
       contains_value(supported_modes, ha_attr_color_mode::hs) ||
       contains_value(supported_modes, ha_attr_color_mode::rgb) ||
       contains_value(supported_modes, ha_attr_color_mode::rgbw) ||
@@ -1353,7 +1353,7 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item, bool f
     // sec_remaining~
     .append(std::to_string(sec_remaining)).append(1, SEPARATOR)
     // editable~
-    .append((idle && 
+    .append((idle &&
       item->get_attribute(ha_attr_type::editable) == entity_state::on)
         ? "1" : "0")
     .append(1, SEPARATOR)
@@ -1369,7 +1369,7 @@ bool NSPanelLovelace::render_timer_detail_update_(StatefulPageItem *item, bool f
     .append(idle ? "" : get_translation(translation_item::pause_))
     .append(1, SEPARATOR)
     // label2~
-    .append(get_translation(idle ? 
+    .append(get_translation(idle ?
       translation_item::start : translation_item::cancel))
     .append(1, SEPARATOR)
     // label3
@@ -1426,7 +1426,7 @@ void NSPanelLovelace::render_climate_detail_update_(Entity *entity, const std::s
   for (auto mt : mode_types) {
     auto &supported_modes = entity->get_attribute(mt);
     if (supported_modes.empty()) continue;
-    
+
     std::string mode_res;
     if (mt == ha_attr_type::preset_modes) {
       mode_res.reserve(supported_modes.size());
@@ -1591,7 +1591,7 @@ void NSPanelLovelace::process_display_command_queue_() {
 
   ESP_LOGD(TAG, "TFT CMD OUT: %s", this->command_buffer_.c_str());
   std::array<uint8_t, 4> crc_data = {
-    0x55, 0xBB, 
+    0x55, 0xBB,
     static_cast<uint8_t>(command_buffer_.length() & 0xFF),
     static_cast<uint8_t>((command_buffer_.length() >> 8) & 0xFF)
   };
@@ -1746,7 +1746,7 @@ void NSPanelLovelace::notify_on_screensaver(
   // window, so they expire unseen rather than appearing after a later return.
   auto page = this->page_mgr_.current_page();
   if (!page || !page->is_type(page_type::screensaver)) return;
-  
+
   if (!this->send_display_command(
     std::string("notify").append(1,SEPARATOR)
       .append(heading).append(1, SEPARATOR)
@@ -1889,7 +1889,7 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
     }
 
     if (datefmt.find("%a", 0) != std::string::npos ||
-        datefmt.find("%A", 0) != std::string::npos || 
+        datefmt.find("%A", 0) != std::string::npos ||
         datefmt.find("%c", 0) != std::string::npos) {
       switch(now.day_of_week) {
         case 1:
@@ -1932,7 +1932,7 @@ void NSPanelLovelace::update_datetime(const datetime_mode mode, const char *date
       }
     }
 
-    if (datefmt.find("%b", 0) != std::string::npos || 
+    if (datefmt.find("%b", 0) != std::string::npos ||
         datefmt.find("%B", 0) != std::string::npos ||
         datefmt.find("%c", 0) != std::string::npos ||
         datefmt.find("%h", 0) != std::string::npos) {
@@ -2086,7 +2086,7 @@ std::string NSPanelLovelace::get_mode_from_index_(const std::string &entity_id, 
 
 void NSPanelLovelace::process_button_press_(
     const std::string &internal_id,
-    const std::string &button_type, 
+    const std::string &button_type,
     const std::string &value,
     bool called_from_timeout) {
   if (button_type.empty()) return;
@@ -2140,7 +2140,7 @@ void NSPanelLovelace::process_button_press_(
 
   auto entity_type = get_entity_type(internal_id);
   std::string entity_id = internal_id;
-  
+
   if (button_type == button_type::modeLight &&
       (!this->observe_picker_connection_() || !this->submitted_popup_known_ || this->submitted_picker_invalid_ ||
        this->submitted_picker_entity_ == nullptr || !this->submitted_picker_entity_->is_type(entity_type::light) ||
@@ -2185,11 +2185,11 @@ void NSPanelLovelace::process_button_press_(
     if (value == "0" || value == "1") {
       if (!dispatch_now()) return;
       this->call_ha_service_(
-        entity_type, 
-        value == "1" ? ha_action_type::turn_on : ha_action_type::turn_off, 
+        entity_type,
+        value == "1" ? ha_action_type::turn_on : ha_action_type::turn_off,
         entity_id);
     }
-  } 
+  }
   // fan, number, input_number
   else if (button_type == button_type::numberSet) {
     if (entity_type == entity_type::fan) {
@@ -2204,11 +2204,11 @@ void NSPanelLovelace::process_button_press_(
       val *= step;
       if (val > 100.0f) val = 100.0f;
       auto pct = esphome::str_snprintf("%.6f", 11, val);
-      
+
       if (!dispatch_now()) return;
       this->call_ha_service_(
-        entity_type, 
-        ha_action_type::set_percentage, 
+        entity_type,
+        ha_action_type::set_percentage,
         {{
           {to_string(ha_attr_type::entity_id), entity_id},
           {to_string(ha_attr_type::percentage), pct}
@@ -2219,8 +2219,8 @@ void NSPanelLovelace::process_button_press_(
       if (!str_to_double(value, val) || value.find_first_of("xXpP") != std::string::npos) return;
       if (!dispatch_now()) return;
       this->call_ha_service_(
-        entity_type, 
-        ha_action_type::set_value, 
+        entity_type,
+        ha_action_type::set_value,
         {{
           {to_string(ha_attr_type::entity_id), entity_id},
           {to_string(ha_attr_type::value), value}
@@ -2252,8 +2252,8 @@ void NSPanelLovelace::process_button_press_(
     if (!str_to_percentage(value, pos_val)) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::set_cover_position, 
+      entity_type,
+      ha_action_type::set_cover_position,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::position), std::to_string(pos_val)}
@@ -2282,8 +2282,8 @@ void NSPanelLovelace::process_button_press_(
     if (!str_to_percentage(value, tilt_val)) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::set_cover_tilt_position, 
+      entity_type,
+      ha_action_type::set_cover_tilt_position,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::tilt_position), std::to_string(tilt_val)}
@@ -2345,8 +2345,8 @@ void NSPanelLovelace::process_button_press_(
       if (entity == nullptr) return;
       if (!dispatch_now()) return;
       this->call_ha_service_(entity_type,
-        entity->is_state(entity_state::docked) 
-          ? ha_action_type::start 
+        entity->is_state(entity_state::docked)
+          ? ha_action_type::start
           : ha_action_type::return_to_base,
         entity_id);
     } else if (entity_type == entity_type::lock) {
@@ -2354,8 +2354,8 @@ void NSPanelLovelace::process_button_press_(
       if (entity == nullptr) return;
       if (!dispatch_now()) return;
       this->call_ha_service_(entity_type,
-        entity->is_state(entity_state::locked) 
-          ? ha_action_type::unlock 
+        entity->is_state(entity_state::locked)
+          ? ha_action_type::unlock
           : ha_action_type::lock,
         entity_id);
     }
@@ -2383,8 +2383,8 @@ void NSPanelLovelace::process_button_press_(
     if (!dispatch_now()) return;
     this->call_ha_service_(
       entity_type,
-      entity->is_state(entity_state::on) 
-        ? ha_action_type::turn_off 
+      entity->is_state(entity_state::on)
+        ? ha_action_type::turn_off
         : ha_action_type::turn_on,
       entity_id);
   } else if (button_type == button_type::mediaShuffle) {
@@ -2393,7 +2393,7 @@ void NSPanelLovelace::process_button_press_(
     if (entity == nullptr) return;
     auto shuffle = entity->get_attribute(ha_attr_type::shuffle);
     if (shuffle.empty()) return;
-    shuffle = shuffle == entity_state::off 
+    shuffle = shuffle == entity_state::off
       ? entity_state::on : entity_state::off;
     if (!dispatch_now()) return;
     this->call_ha_service_(
@@ -2451,8 +2451,8 @@ void NSPanelLovelace::process_button_press_(
     if (!str_to_percentage(value, brightness_val)) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::turn_on, 
+      entity_type,
+      ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         // scale 0-100 to ha brightness range
@@ -2472,11 +2472,11 @@ void NSPanelLovelace::process_button_press_(
     if (!slider_to_color_temp_kelvin(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
                                      entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
                                      temp_val, kelvin)) return;
-    
+
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::turn_on, 
+      entity_type,
+      ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::color_temp_kelvin), std::to_string(kelvin)}
@@ -2497,8 +2497,8 @@ void NSPanelLovelace::process_button_press_(
 
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::turn_on, 
+      entity_type,
+      ha_action_type::turn_on,
       {{
         {to_string(ha_attr_type::entity_id), entity_id}
       }},
@@ -2516,8 +2516,8 @@ void NSPanelLovelace::process_button_press_(
     auto val = esphome::str_snprintf("%.1f", 32, temp_val / 10.0);
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::set_temperature, 
+      entity_type,
+      ha_action_type::set_temperature,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::temperature), val}
@@ -2537,8 +2537,8 @@ void NSPanelLovelace::process_button_press_(
       "%.1f", 32, temp_low_val / 10.0);
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::set_temperature, 
+      entity_type,
+      ha_action_type::set_temperature,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::target_temp_high), temp_high},
@@ -2549,8 +2549,8 @@ void NSPanelLovelace::process_button_press_(
     if (entity_type != entity_type::climate || !try_get_value(CLIMATE_ICON_MAP, icon, value)) return;
     if (!dispatch_now()) return;
     this->call_ha_service_(
-      entity_type, 
-      ha_action_type::set_hvac_mode, 
+      entity_type,
+      ha_action_type::set_hvac_mode,
       {{
         {to_string(ha_attr_type::entity_id), entity_id},
         {to_string(ha_attr_type::hvac_mode), value}
@@ -2584,7 +2584,7 @@ void NSPanelLovelace::process_button_press_(
     } else {
       if (!dispatch_now()) return;
       this->call_ha_service_(
-        entity_type, action.c_str(), 
+        entity_type, action.c_str(),
         {{
           {to_string(ha_attr_type::entity_id), entity_id},
           {to_string(ha_attr_type::code), value}
@@ -2700,8 +2700,8 @@ void NSPanelLovelace::process_button_press_(
 
 StatefulPageItem* NSPanelLovelace::get_page_item_(const std::string &uuid) {
   // use cached version if possible
-  if (this->cached_page_item_ != nullptr && 
-      this->cached_page_item_->get_uuid() == uuid) 
+  if (this->cached_page_item_ != nullptr &&
+      this->cached_page_item_->get_uuid() == uuid)
     return this->cached_page_item_;
 
   for (auto& item : this->stateful_page_items_) {
@@ -2713,8 +2713,8 @@ StatefulPageItem* NSPanelLovelace::get_page_item_(const std::string &uuid) {
 
 Entity* NSPanelLovelace::get_entity_(const std::string &entity_id) {
   // use cached version if possible
-  if (this->cached_entity_ != nullptr && 
-      this->cached_entity_->get_entity_id() == entity_id) 
+  if (this->cached_entity_ != nullptr &&
+      this->cached_entity_->get_entity_id() == entity_id)
     return this->cached_entity_;
 
   for (auto& entity : this->entities_) {
@@ -2759,7 +2759,7 @@ void NSPanelLovelace::call_ha_service_(
   else
     ESP_LOGD(TAG, "Call HA: %s", service.c_str());
 #endif
-  
+
   resp.data.init(data.size());
   for (auto &it : data) {
     api::HomeassistantServiceMap kv;
@@ -2915,7 +2915,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
   }
 
   ESP_LOGD(TAG, "HA update: %s %s='%s'",
-    entity_id.c_str(), attr_name.c_str(), 
+    entity_id.c_str(), attr_name.c_str(),
     ha_attr == ha_attr_type::state
       ? entity->get_state().c_str()
       : entity->get_attribute(ha_attr).c_str());
@@ -2940,7 +2940,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
     auto page = this->page_mgr_.current_page();
     if (!page) return;
 
-    if (this->screensaver_ != nullptr && 
+    if (this->screensaver_ != nullptr &&
         page->is_type(page_type::screensaver)) {
       if (this->screensaver_->should_render_status_update(entity_id)) {
         force_current_page_update_ = true;
@@ -2962,7 +2962,7 @@ void NSPanelLovelace::on_entity_attribute_update_(
     for (auto &item : page->get_items()) {
       auto stateful_item = page_item_cast<StatefulPageItem>(item.get());
       if (stateful_item == nullptr) continue;
-      
+
       if (stateful_item->get_entity_id() == entity_id) {
         force_current_page_update_ = true;
       this->force_update_checked_revision_ = this->display_queue_revision_ - 1;
