@@ -104,6 +104,8 @@ protected:
       psram_vector<psram_string>(static_cast<size_t>(ha_attr_type::_count));
   std::vector<IEntitySubscriber*> targets_;
   bool enable_notifications_ = false;
+  // Warn once per entity on list parse failure; repeats go to V.
+  bool list_parse_warned_ = false;
 
   void notify_type_change(const char *type);
   void notify_state_change(const std::string &state);

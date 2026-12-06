@@ -461,7 +461,7 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
   auto trimmed_eq = [&](const char *lit, size_t len) -> bool {
     return trimmed_len == len && value.compare(first, len, lit) == 0;
   };
-  if (trimmed_len == 0 || trimmed_eq("None", 4) || trimmed_eq("none", 4)) return true;
+  if (trimmed_eq("None", 4) || trimmed_eq("none", 4)) return true;
   if (value[first] != '[' || value[last] != ']') return false;
   // Parse in place over value: no whole-input copies.
   const size_t inner_begin = first + 1;

@@ -5,6 +5,9 @@
 #ifndef ESP_LOGW
 #define ESP_LOGW(...) ((void)0)
 #endif
+#ifndef ESP_LOGV
+#define ESP_LOGV(...) ((void)0)
+#endif
 
 #include <algorithm>
 
@@ -167,8 +170,14 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
       target = std::move(parsed);
     } else {
       target.clear();
-      ESP_LOGW("nspanel_lovelace", "List parse failed for %s on %s",
-               to_string(attr), this->entity_id_.c_str());
+      if (!this->list_parse_warned_) {
+        this->list_parse_warned_ = true;
+        ESP_LOGW("nspanel_lovelace", "List parse failed for %s on %s",
+                 to_string(attr), this->entity_id_.c_str());
+      } else {
+        ESP_LOGV("nspanel_lovelace", "List parse failed again for %s on %s",
+                 to_string(attr), this->entity_id_.c_str());
+      }
     }
     slot.clear();
   };

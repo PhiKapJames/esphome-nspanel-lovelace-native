@@ -138,11 +138,11 @@ static void test_scalar_attributes_readable() {
   auto entity = panel.create_entity("weather.lab");
   panel.setup();
   server.deliver("weather.lab", "temperature", "18.0");
-  server.deliver("weather.lab", "temperature_unit", "Â°C");
+  server.deliver("weather.lab", "temperature_unit", "\302\260C");
   // Unsubscribed attrs are not delivered by the subscription path.
   server.deliver("weather.lab", "humidity", "45");
   check(entity->get_attribute(ha_attr_type::temperature) == "18.0", "temperature readable");
-  check(entity->get_attribute(ha_attr_type::temperature_unit) == "Â°C", "temperature_unit readable");
+  check(entity->get_attribute(ha_attr_type::temperature_unit) == "\302\260C", "temperature_unit readable");
   check(entity->get_attribute(ha_attr_type::humidity).empty(), "unsubscribed humidity not delivered");
   api::global_api_server = prev;
 }
@@ -160,7 +160,7 @@ static void test_missing_attribute_clears() {
   check(entity->get_attribute(ha_attr_type::temperature) == "18.0", "temperature present");
   server.deliver("weather.lab", "temperature", "");
   check(entity->get_attribute(ha_attr_type::temperature).empty(), "empty clears the attribute");
-  server.deliver("weather.lab", "temperature_unit", "Â°C");
+  server.deliver("weather.lab", "temperature_unit", "\302\260C");
   check(entity->get_attribute(ha_attr_type::temperature).empty(), "other attr does not change temperature");
   api::global_api_server = prev;
 }
