@@ -151,6 +151,10 @@ public:
 
   void dump_config() override;
 
+  // Count of HA state/attribute subscriptions created during setup().
+  // Per firmware instance; reset at the start of setup().
+  static inline int ha_subscription_count = 0;
+
   void add_incoming_msg_callback(std::function<void(std::string)> callback) { this->incoming_msg_callback_.add(std::move(callback)); }
 
 #ifdef TEST_DEVICE_MODE
@@ -171,6 +175,11 @@ protected:
   bool save_state_();
   ESPPreferenceObject pref_;
 
+  size_t heap_before_setup_{0};
+  size_t heap_after_setup_{0};
+  size_t psram_free_before_setup_{0};
+  size_t psram_free_after_setup_{0};
+
   void init_display_(int baud_rate);
 #ifdef USE_NSPANEL_TFT_UPLOAD
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
@@ -181,9 +190,15 @@ protected:
     void (NSPanelLovelace::*callback)(const std::string &, const std::string &, esphome::StringRef),
     const std::string &entity_id, const std::string &attr_name
   ) {
+    ++ha_subscription_count;
     auto f = std::bind(callback, this, entity_id, attr_name, std::placeholders::_1);
     api::global_api_server->
       subscribe_home_assistant_state(entity_id, optional<std::string>(attr_name), std::move(f));
+  }
+  template<typename... Args>
+  void subscribe_homeassistant_state_counted(Args&&... args) {
+    ++ha_subscription_count;
+    this->subscribe_homeassistant_state(std::forward<Args>(args)...);
   }
 
   bool process_data_();

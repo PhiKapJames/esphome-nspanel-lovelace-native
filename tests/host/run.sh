@@ -10,12 +10,12 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/nspanel-tests.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 component="$repo/components/nspanel_lovelace"
 status=0
-for test in test_helpers test_process_command; do
+for test in test_helpers test_process_command test_subscription_count; do
   echo "--- $test ---"
   set --
-  if [ "$test" = test_process_command ]; then
+  if [ "$test" = test_process_command ] || [ "$test" = test_subscription_count ]; then
     python3 "$here/panel_sources.py" "$component" "$out"
-    for file in config entity page_item_base page_base page_items card_base card_items cards page_manager page_item_visitor; do
+    for file in config entity page_item_base page_base page_items pages card_base card_items cards page_manager page_item_visitor; do
       set -- "$@" "$component/$file.cpp"
     done
   fi
