@@ -275,12 +275,8 @@ template <typename Transport> class HardenedUploadSession {
     if (!this->t_.reply_complete()) {
       return;  // collect fragments while window is open
     }
-    // True boundary: drain any remaining bytes available now, then classify.
-    // (drain_reply_bytes_ already drained up to cap; if more were available we failed above)
-    if (more_available) {
-      this->fail_(true);
-      return;
-    }
+    // True boundary: drain_reply_bytes_ already read everything available
+    // (it fails closed when the cap leaves bytes unread), so classify now.
     const auto reply = this->collector_.classify(this->sent_offset_, this->sent_len_, this->total_, this->max_resumes_ - this->resumes_used_);
     if (reply.status == UploadReplyStatus::INVALID) {
       this->fail_(true);
@@ -294,6 +290,9 @@ template <typename Transport> class HardenedUploadSession {
       }
       this->startup_ = UploadStartupCollector{};
       this->startup_deadline_ = this->t_.now_ms() + this->startup_deadline_ms_;
+      // The startup window is its own budget: a nearly exhausted overall
+      // deadline must not truncate it.
+      if (this->deadline_ < this->startup_deadline_) this->deadline_ = this->startup_deadline_;
       this->pending_deadline_ = this->startup_deadline_;
       this->state_ = HardenedUploadSessionState::WAITING_STARTUP;
       return;

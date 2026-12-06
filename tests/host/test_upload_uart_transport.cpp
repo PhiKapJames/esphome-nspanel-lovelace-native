@@ -182,6 +182,98 @@ static void test_split_resume_with_embedded_ff() {
   assert(t.reply_complete()); // boundary drained (no extra bytes) -> DONE
 }
 
+static void test_startup_window_restores_pre_upload_baud() {
+  FakeUart uart;  // pre-upload baud 115200
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  uart.now = 50;
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+  assert(uart.baud == 921600);
+  const uint8_t data[1] = {1};
+  assert(t.display_send(0, data, 1));
+  push(uart, {0x05});
+  uint8_t b, extra;
+  assert(t.read_byte(b) && b == 0x05);
+  assert(!t.read_byte(extra));  // boundary -> DONE
+  assert(t.reply_complete());
+  const int flushes_before = uart.flush_calls;
+  assert(t.begin_startup_window());
+  // The display restarts at its normal baud: restore before reading startup bytes.
+  assert(uart.baud == 115200);
+  assert(uart.last_set_baud == 115200);
+  assert(uart.flush_calls == flushes_before + 1);
+  assert(!t.begin_startup_window());  // no second restore
+  assert(uart.set_baud_calls == 2);    // upload switch + restore
+  push(uart, {0x88, 0xFF, 0xFF, 0xFF});
+  uint8_t sb;
+  for (int i = 0; i < 4; ++i) assert(t.read_startup_byte(sb));
+  assert(sb == 0xFF);
+}
+
+static void test_wake_settle_delay() {
+  FakeUart uart;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  t.display_wake();
+  assert(uart.tx_text.find("sleep=0") != std::string::npos);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.tx_text.find("whmi-wris") == std::string::npos);
+  uart.now = 249;
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.tx_text.find("whmi-wris") == std::string::npos);
+  uart.now = 250;
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);  // baud switch pending
+  assert(uart.tx_text.find("whmi-wris 4096,921600,1") != std::string::npos);
+  uart.now = 300;
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+}
+
+static void test_startup_byte_after_three_terminators() {
+  FakeUart uart;
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+  const uint8_t data[1] = {1};
+  assert(t.display_send(0, data, 1));
+  push(uart, {0x05, 0xFF, 0xFF, 0xFF, 0x88});
+  uint8_t b;
+  assert(t.read_byte(b) && b == 0x05);
+  uint8_t extra;
+  assert(!t.read_byte(extra));
+  assert(t.reply_complete());
+  assert(t.begin_startup_window());
+  uint8_t sb;
+  assert(t.read_byte(sb) && sb == 0x88);  // held byte released in startup phase
+}
+
+static void test_stale_ack_drained_before_handshake() {
+  FakeUart uart;
+  uart.baud = 921600;
+  push(uart, {0x05});  // stale ack from before this attempt
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.rx.empty());
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+}
+
+static void test_handshake_deadline_and_read_cap() {
+  FakeUart uart;
+  uart.baud = 921600;
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600, 1000);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  for (int i = 0; i < 20; ++i) push(uart, {0x42});
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.rx.size() == 4);  // 16-byte per-call read cap
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.rx.empty());
+  uart.now = 1000;
+  assert(t.display_begin(4096) == DisplayBeginStatus::FAILED);  // handshake deadline
+}
+
 static void test_startup_after_final_ack() {
   FakeUart uart;
   uart.baud = 921600;
@@ -237,7 +329,9 @@ static void test_session_with_real_uart_transport_fragmented_startup() {
   t.take_result = ok_result(4096, 4096, "\"v1\"");
   s.step(); // stage -> handshake pending
   assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
-  uart.now = 50;
+  uart.now = 250;
+  s.step();  // wake settle elapsed: address the display
+  uart.now = 300;
   push(uart, {0x05});
   s.step(); // handshake ready + send first block
   assert(s.state() == HardenedUploadSessionState::SENDING);
@@ -291,7 +385,9 @@ static void test_session_coalesced_startup_ready_frame() {
   t.take_result = ok_result(4096, 4096, "\"v1\"");
   s.step();
   assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
-  uart.now = 50;
+  uart.now = 250;
+  s.step();  // wake settle elapsed: address the display
+  uart.now = 300;
   push(uart, {0x05});
   s.step();
   assert(s.state() == HardenedUploadSessionState::SENDING);
@@ -337,7 +433,9 @@ static void test_session_coalesced_startup_boot_frame() {
   t.take_result = ok_result(4096, 4096, "\"v1\"");
   s.step();
   assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
-  uart.now = 50;
+  uart.now = 250;
+  s.step();  // wake settle elapsed: address the display
+  uart.now = 300;
   push(uart, {0x05});
   s.step();
   assert(s.state() == HardenedUploadSessionState::SENDING);
@@ -358,6 +456,11 @@ int main() {
   test_raw_read_budget_one_byte_per_call();
   test_split_resume_with_embedded_ff();
   test_startup_after_final_ack();
+  test_startup_window_restores_pre_upload_baud();
+  test_wake_settle_delay();
+  test_startup_byte_after_three_terminators();
+  test_stale_ack_drained_before_handshake();
+  test_handshake_deadline_and_read_cap();
   test_session_with_real_uart_transport_fragmented_startup();
   test_session_coalesced_startup_ready_frame();
   test_session_coalesced_startup_boot_frame();

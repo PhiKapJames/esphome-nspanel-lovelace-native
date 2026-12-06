@@ -26,7 +26,9 @@ namespace nspanel_lovelace {
 // Reply framing is fixed by payload length (evidence from a real NSPanel):
 //   0x05 -> 1 byte, 0x08 -> 5 bytes. No external boundary signal and no
 //   UART-empty/timing inference is used. After a payload, up to three optional
-//   0xFF bytes may be drained as terminators; any extra/non-FF byte is invalid.
+//   0xFF bytes are drained as terminators and at most one further non-FF byte
+//   is held as coalesced startup data. A fourth 0xFF already queued at that
+//   point is invalid; one arriving later reads as the next reply's leading FF.
 template<typename Uart>
 class HardenedUploadUartTransport {
  public:
@@ -39,6 +41,15 @@ class HardenedUploadUartTransport {
     const uint64_t now = this->uart_.now_ms();
 
     if (this->state_ == State::IDLE) {
+      if (!this->pre_upload_baud_saved_) {
+        this->pre_upload_baud_ = this->uart_.get_baud_rate();
+        this->pre_upload_baud_saved_ = true;
+      }
+      // Legacy settles 250 ms after wake before addressing the display.
+      if (this->wake_settle_pending_) {
+        if (now < this->wake_settle_at_) return DisplayBeginStatus::PENDING;
+        this->wake_settle_pending_ = false;
+      }
       if (this->handshake_timeout_ms_ == 0) {
         this->state_ = State::FAILED;
         return DisplayBeginStatus::FAILED;
@@ -116,6 +127,8 @@ class HardenedUploadUartTransport {
     this->uart_.write_str("dim=100");
     this->uart_.write_array(term, 3);
     this->uart_.flush();
+    this->wake_settle_pending_ = true;
+    this->wake_settle_at_ = this->uart_.now_ms() + 250;
   }
 
   bool display_send(uint32_t /*offset*/, const uint8_t *data, uint32_t len) {
@@ -204,9 +217,17 @@ class HardenedUploadUartTransport {
   }
 
   // Explicitly open startup receive phase after final reply boundary is closed.
+  // The display restarts at its normal baud, so leave the upload baud first.
   bool begin_startup_window() {
     if (this->state_ != State::READY) return false;
     if (this->rx_state_ != RxState::DONE) return false;
+    if (this->pre_upload_baud_saved_) {
+      if (this->uart_.get_baud_rate() != this->pre_upload_baud_) {
+        this->uart_.flush();
+        this->uart_.set_baud_rate(this->pre_upload_baud_);
+      }
+      this->pre_upload_baud_saved_ = false;
+    }
     this->rx_state_ = RxState::STARTUP;
     return true;
   }
@@ -263,9 +284,10 @@ class HardenedUploadUartTransport {
 
   void drain_boundary_() {
     // Consume up to three optional 0xFF terminators. Completion does not depend
-    // on UART emptiness or terminator arrival. A single non-FF byte that follows
+    // on UART emptiness or terminator arrival. One non-FF byte that follows
     // (startup data arriving before the window opens) is held for the startup
-    // window. A second non-FF byte or a fourth 0xFF is invalid.
+    // window. A fourth 0xFF already queued at this point is invalid; one that
+    // arrives later is accepted as the next reply's leading terminator.
     while (this->terminator_ff_ < 3) {
       uint8_t raw;
       if (!this->uart_.read_byte(raw)) {
@@ -276,31 +298,23 @@ class HardenedUploadUartTransport {
         this->terminator_ff_++;
         continue;
       }
-      // First non-FF after payload: hold for startup window.
-      if (!this->startup_byte_held_) {
-        this->held_startup_byte_ = raw;
-        this->startup_byte_held_ = true;
-        this->rx_state_ = RxState::DONE;
-        return;
-      }
-      // Second non-FF byte: invalid.
-      this->rx_state_ = RxState::INVALID;
+      // Non-FF after payload: hold for the startup window.
+      this->held_startup_byte_ = raw;
+      this->startup_byte_held_ = true;
+      this->rx_state_ = RxState::DONE;
       return;
     }
-    // Three terminators consumed; a further 0xFF is invalid, a non-FF may be
-    // coalesced startup data.
+    // Three terminators consumed: only a queued fourth 0xFF is invalid here.
     uint8_t raw;
     if (this->uart_.read_byte(raw)) {
-      if (raw != 0xFF && !this->startup_byte_held_) {
-        this->held_startup_byte_ = raw;
-        this->startup_byte_held_ = true;
-        this->rx_state_ = RxState::DONE;
+      if (raw == 0xFF) {
+        this->rx_state_ = RxState::INVALID;
         return;
       }
-      this->rx_state_ = RxState::INVALID;
-    } else {
-      this->rx_state_ = RxState::DONE;
+      this->held_startup_byte_ = raw;
+      this->startup_byte_held_ = true;
     }
+    this->rx_state_ = RxState::DONE;
   }
 
   Uart &uart_;
@@ -310,6 +324,10 @@ class HardenedUploadUartTransport {
   uint32_t total_{0};
   uint64_t deadline_{0};
   uint64_t baud_switch_at_{0};
+  uint32_t pre_upload_baud_{0};
+  bool pre_upload_baud_saved_{false};
+  bool wake_settle_pending_{false};
+  uint64_t wake_settle_at_{0};
   uint8_t payload_len_{0};
   uint8_t payload_expected_{0};
   uint8_t payload_first_{0};

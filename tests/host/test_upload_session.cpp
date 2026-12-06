@@ -270,6 +270,28 @@ static void test_missing_restart_times_out() {
   assert(t.abort_calls == 1);
 }
 
+static void test_startup_window_outlives_overall_deadline() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t, /*deadline_ms=*/1000, /*startup_deadline_ms=*/500);
+  assert(s.begin("https://x/fw.tft", 4096, 1000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(4096, 4096, "\"v1\"");
+  s.step();  // stage + send
+  t.reply_window_complete = true;
+  t.now_ms_value = 900;  // overall deadline nearly exhausted
+  push(t, {0x05});
+  s.step();  // final advance -> startup window ends at 1400
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  t.reply_window_complete = false;
+  t.now_ms_value = 1100;  // past the overall deadline, inside the startup window
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  push(t, {0x88, 0xFF, 0xFF, 0xFF});
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::CONFIRMED);
+  assert(t.abort_calls == 0);
+}
+
 static void test_split_resume_embedded_ack_while_window_open() {
   FakeTransport t;
   HardenedUploadSession<FakeTransport> s(t);
@@ -536,6 +558,7 @@ int main() {
   test_expired_block_fails();
   test_bounded_resume();
   test_missing_restart_times_out();
+  test_startup_window_outlives_overall_deadline();
   test_split_resume_embedded_ack_while_window_open();
   test_temporary_no_data_while_window_open();
   test_truncated_at_true_close_fails_closed();

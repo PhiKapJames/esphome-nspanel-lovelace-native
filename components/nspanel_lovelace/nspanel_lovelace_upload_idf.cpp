@@ -224,12 +224,13 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     ESP_LOGW(TAG, "Currently uploading");
     return false;
   }
-  this->tft_startup_unconfirmed_ = false;
 
   if (!network::is_connected()) {
     ESP_LOGE(TAG, "Network is not connected");
     return false;
   }
+  // A refused call (network down) must not drop a previous unconfirmed guard.
+  this->tft_startup_unconfirmed_ = false;
 
 #ifdef NSPANEL_TFT_UPLOAD_HARDENED
   upload_worker_init();
@@ -241,9 +242,28 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
     delete s_hardened_uart_seam;
     s_hardened_uart_seam = nullptr;
   }
+  // -fno-exceptions: fail closed on allocation failure before touching the display.
   s_hardened_uart_seam = new HardenedUploadUartSeam{this->parent_};
+  if (s_hardened_uart_seam == nullptr) {
+    ESP_LOGE(TAG, "Hardened TFT upload allocation failed");
+    return false;
+  }
   s_hardened_uart_transport = new HardenedUploadUartTransport<HardenedUploadUartSeam>(*s_hardened_uart_seam, this->update_baud_rate_);
+  if (s_hardened_uart_transport == nullptr) {
+    delete s_hardened_uart_seam;
+    s_hardened_uart_seam = nullptr;
+    ESP_LOGE(TAG, "Hardened TFT upload allocation failed");
+    return false;
+  }
   s_hardened_upload_session = new HardenedUploadSession<HardenedUploadUartTransport<HardenedUploadUartSeam>>(*s_hardened_uart_transport, 300000, 180000, 1);
+  if (s_hardened_upload_session == nullptr) {
+    delete s_hardened_uart_transport;
+    s_hardened_uart_transport = nullptr;
+    delete s_hardened_uart_seam;
+    s_hardened_uart_seam = nullptr;
+    ESP_LOGE(TAG, "Hardened TFT upload allocation failed");
+    return false;
+  }
   this->is_updating_ = true;
   if (!s_hardened_upload_session->begin(url, 0, 5000)) {
     ESP_LOGE(TAG, "Hardened TFT upload staging failed");
