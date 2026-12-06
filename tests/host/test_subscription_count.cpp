@@ -6,7 +6,10 @@ using namespace esphome;
 using namespace esphome::nspanel_lovelace;
 
 static void test_subscription_count() {
-  NSPanelLovelace::ha_subscription_count = 0;
+  // Seed non-zero to prove constructor/setup reset the counter.
+  NSPanelLovelace::ha_subscription_count = 999;
+  api::CustomAPIDevice::host_subscribe_homeassistant_state_calls = 0;
+
   api::APIServer server;
   server.state_subscribed = true;
   auto *previous_server = api::global_api_server;
@@ -19,8 +22,15 @@ static void test_subscription_count() {
   panel.set_weather_entity_id("weather.test");
   panel.setup();
 
+  // 8 light + 3 sensor + 2 select + 3 weather = 16 total
   check(NSPanelLovelace::ha_subscription_count == 16,
-        "subscription count: 8 light + 3 sensor + 2 select + 3 weather");
+        "ha_subscription_count reset and counted all paths");
+  // plain state calls: 3 weather + 3 entity state = 6
+  check(api::CustomAPIDevice::host_subscribe_homeassistant_state_calls == 6,
+        "recorded plain subscribe calls");
+  // attr subscriptions recorded via APIServer map: 7 + 2 + 1 = 10
+  check(server.subscriptions.size() == 10,
+        "APIServer recorded attribute subscriptions");
 
   api::global_api_server = previous_server;
 }

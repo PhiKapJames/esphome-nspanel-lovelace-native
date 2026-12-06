@@ -288,7 +288,7 @@ public:
   void dump_config() override;
 
   // Count of HA state/attribute subscriptions created during setup().
-  // Per firmware instance; reset at the start of setup().
+  // Per process (one panel instance per firmware); reset at the start of setup().
   static inline int ha_subscription_count = 0;
 
   void add_incoming_msg_callback(std::function<void(std::string)> callback) { this->incoming_msg_callback_.add(std::move(callback)); }
@@ -550,6 +550,9 @@ protected:
   int upload_by_chunks_(esp_http_client_handle_t http_client, uint32_t &range_start);
   bool upload_end_(bool successful);
 #endif // USE_NSPANEL_TFT_UPLOAD
+
+private:
+  using api::CustomAPIDevice::subscribe_homeassistant_state;
 };
 
 }  // namespace nspanel_lovelace
