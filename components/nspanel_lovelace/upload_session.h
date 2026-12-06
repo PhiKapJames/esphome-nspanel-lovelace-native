@@ -31,6 +31,7 @@ enum class DisplayBeginStatus { READY, PENDING, FAILED };
 //   SubmitStatus submit(const UploadRequest &);
 //   TakeStatus take(UploadResult &);
 //   DisplayBeginStatus display_begin(uint32_t total);  // nonblocking; may return PENDING
+//   bool handshake_sent() const;         // the whmi-wris command was written
 //   bool display_send(uint32_t offset, const uint8_t *data, uint32_t len);
 //   void display_abort();
 //   bool reply_complete() const;          // explicit reply-window-complete boundary
@@ -196,7 +197,9 @@ template <typename Transport> class HardenedUploadSession {
         this->fail_(false);
         return;
       }
-      this->display_started_ = true;
+      // PENDING can mean the wake settle has not elapsed yet, before anything
+      // is written; only an actually written handshake counts as addressed.
+      this->display_started_ = this->t_.handshake_sent();
       if (begin == DisplayBeginStatus::PENDING) {
         this->pending_deadline_ = this->deadline_;
         this->state_ = HardenedUploadSessionState::WAITING_HANDSHAKE;
@@ -237,11 +240,12 @@ template <typename Transport> class HardenedUploadSession {
 
   void step_handshake_(uint64_t /*now*/) {
     const auto begin = this->t_.display_begin(this->total_);
-    if (begin == DisplayBeginStatus::PENDING) return;
     if (begin == DisplayBeginStatus::FAILED) {
       this->fail_(this->display_started_);
       return;
     }
+    this->display_started_ = this->t_.handshake_sent();
+    if (begin == DisplayBeginStatus::PENDING) return;
     // READY: send the already-staged first block (owned until ready)
     if (this->pending_offset_ >= this->total_ || this->pending_len_ == 0 ||
         this->pending_len_ > this->total_ - this->pending_offset_ ||

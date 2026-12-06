@@ -66,6 +66,7 @@ class HardenedUploadUartTransport {
       this->uart_.write_str(cmd);
       const uint8_t term[3] = {0xFF, 0xFF, 0xFF};
       this->uart_.write_array(term, 3);
+      this->handshake_sent_ = true;
       this->deadline_ = now + this->handshake_timeout_ms_;
       if (now >= this->deadline_) {
         this->state_ = State::FAILED;
@@ -221,16 +222,27 @@ class HardenedUploadUartTransport {
   bool begin_startup_window() {
     if (this->state_ != State::READY) return false;
     if (this->rx_state_ != RxState::DONE) return false;
-    if (this->pre_upload_baud_saved_) {
-      if (this->uart_.get_baud_rate() != this->pre_upload_baud_) {
-        this->uart_.flush();
-        this->uart_.set_baud_rate(this->pre_upload_baud_);
-      }
-      this->pre_upload_baud_saved_ = false;
-    }
+    this->restore_pre_upload_baud();
     this->rx_state_ = RxState::STARTUP;
     return true;
   }
+
+  // Restores the baud recorded before the handshake, exactly once, on both the
+  // success and failure paths. Returns true when a recorded baud existed (even
+  // if the UART was already at it), so the caller can distinguish "nothing was
+  // recorded" from "no change was needed".
+  bool restore_pre_upload_baud() {
+    if (!this->pre_upload_baud_saved_) return false;
+    this->pre_upload_baud_saved_ = false;
+    if (this->uart_.get_baud_rate() != this->pre_upload_baud_) {
+      this->uart_.flush();
+      this->uart_.set_baud_rate(this->pre_upload_baud_);
+    }
+    return true;
+  }
+
+  // True once the whmi-wris handshake command has actually been written.
+  bool handshake_sent() const { return this->handshake_sent_; }
 
   // Read raw startup byte only in explicit startup phase.
   bool read_startup_byte(uint8_t &b) {
@@ -326,6 +338,7 @@ class HardenedUploadUartTransport {
   uint64_t baud_switch_at_{0};
   uint32_t pre_upload_baud_{0};
   bool pre_upload_baud_saved_{false};
+  bool handshake_sent_{false};
   bool wake_settle_pending_{false};
   uint64_t wake_settle_at_{0};
   uint8_t payload_len_{0};

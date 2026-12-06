@@ -92,9 +92,10 @@ script:
                   - wait_until:
                       condition:
                         lambda: 'return !id(nspanel).tft_upload_in_progress();'
-                      # Above the hardened session's 300 s overall deadline so an
-                      # attempt is never cut off by the wait itself.
-                      timeout: 6min
+                      # Above the hardened session's worst case: 300 s overall
+                      # deadline plus the 180 s startup window (~8 min total),
+                      # so an attempt is never cut off by the wait itself.
+                      timeout: 9min
                   - delay: 3s
                 else:
                   - lambda: |-

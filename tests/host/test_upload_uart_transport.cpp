@@ -211,6 +211,28 @@ static void test_startup_window_restores_pre_upload_baud() {
   assert(sb == 0xFF);
 }
 
+static void test_failure_restores_recorded_pre_upload_baud_once() {
+  FakeUart uart;
+  uart.baud = 9600;  // deliberately not the YAML default (115200)
+  HardenedUploadUartTransport<FakeUart> t(uart, 921600);
+  assert(t.display_begin(4096) == DisplayBeginStatus::PENDING);
+  assert(uart.tx_text.find("whmi-wris 4096,921600,1") != std::string::npos);
+  uart.now = 50;
+  push(uart, {0x05});
+  assert(t.display_begin(4096) == DisplayBeginStatus::READY);
+  assert(uart.baud == 921600);
+  assert(uart.set_baud_calls == 1);  // upload switch only
+  const int flushes_before = uart.flush_calls;
+  // Failure path: the caller restores the recorded baud, not default_baud_rate_.
+  assert(t.restore_pre_upload_baud());
+  assert(uart.baud == 9600);
+  assert(uart.last_set_baud == 9600);
+  assert(uart.set_baud_calls == 2);  // exactly one restore change
+  assert(uart.flush_calls == flushes_before + 1);
+  assert(!t.restore_pre_upload_baud());  // exactly once
+  assert(uart.set_baud_calls == 2);
+}
+
 static void test_wake_settle_delay() {
   FakeUart uart;
   HardenedUploadUartTransport<FakeUart> t(uart, 921600);
@@ -318,6 +340,7 @@ static void test_session_with_real_uart_transport_fragmented_startup() {
     bool reply_complete() const { return display.reply_complete(); }
     bool failed() const { return display.failed(); }
     bool begin_startup_window() { return display.begin_startup_window(); }
+    bool handshake_sent() const { return display.handshake_sent(); }
     bool read_byte(uint8_t &b) { return display.read_byte(b); }
   };
   ComposedTransport t(uart, 921600);
@@ -329,8 +352,10 @@ static void test_session_with_real_uart_transport_fragmented_startup() {
   t.take_result = ok_result(4096, 4096, "\"v1\"");
   s.step(); // stage -> handshake pending
   assert(s.state() == HardenedUploadSessionState::WAITING_HANDSHAKE);
+  assert(!s.display_started());  // wake settle pending: nothing written yet
   uart.now = 250;
   s.step();  // wake settle elapsed: address the display
+  assert(s.display_started());
   uart.now = 300;
   push(uart, {0x05});
   s.step(); // handshake ready + send first block
@@ -375,6 +400,7 @@ static void test_session_coalesced_startup_ready_frame() {
     bool reply_complete() const { return display.reply_complete(); }
     bool failed() const { return display.failed(); }
     bool begin_startup_window() { return display.begin_startup_window(); }
+    bool handshake_sent() const { return display.handshake_sent(); }
     bool read_byte(uint8_t &b) { return display.read_byte(b); }
   };
   ComposedTransport t(uart, 921600);
@@ -423,6 +449,7 @@ static void test_session_coalesced_startup_boot_frame() {
     bool reply_complete() const { return display.reply_complete(); }
     bool failed() const { return display.failed(); }
     bool begin_startup_window() { return display.begin_startup_window(); }
+    bool handshake_sent() const { return display.handshake_sent(); }
     bool read_byte(uint8_t &b) { return display.read_byte(b); }
   };
   ComposedTransport t(uart, 921600);
@@ -457,6 +484,7 @@ int main() {
   test_split_resume_with_embedded_ff();
   test_startup_after_final_ack();
   test_startup_window_restores_pre_upload_baud();
+  test_failure_restores_recorded_pre_upload_baud_once();
   test_wake_settle_delay();
   test_startup_byte_after_three_terminators();
   test_stale_ack_drained_before_handshake();

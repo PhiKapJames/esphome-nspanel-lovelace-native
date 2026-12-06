@@ -563,7 +563,11 @@ void NSPanelLovelace::loop_hardened_upload_() {
     ESP_LOGE(TAG, "Hardened TFT upload failed");
     const bool addressed = s_hardened_upload_session->display_started();
     this->flush();
-    if (this->parent_->get_baud_rate() != this->default_baud_rate_) {
+    // Undo the upload-baud switch exactly once, back to the rate recorded before
+    // the handshake. default_baud_rate_ is only the fallback when no handshake
+    // ever recorded one (failure before the display was addressed).
+    if (!s_hardened_uart_transport->restore_pre_upload_baud() &&
+        this->parent_->get_baud_rate() != this->default_baud_rate_) {
       this->parent_->set_baud_rate(this->default_baud_rate_);
       this->parent_->load_settings();
     }

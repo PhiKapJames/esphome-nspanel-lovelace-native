@@ -29,6 +29,8 @@ struct FakeTransport {
   int begin_pending_steps{0};  // >0: return PENDING this many times, then READY/FAILED by begin_ok
   int begin_calls{0};
   uint32_t begin_total{0};
+  bool handshake_written{false};
+  bool handshake_sent() const { return handshake_written; }
   int send_calls{0};
   uint32_t last_send_offset{0};
   uint32_t last_send_len{0};
@@ -54,6 +56,8 @@ struct FakeTransport {
   DisplayBeginStatus display_begin(uint32_t total) {
     ++begin_calls;
     begin_total = total;
+    // No wake settle in this mock: the first call writes the handshake.
+    handshake_written = true;
     if (begin_pending_steps > 0) {
       --begin_pending_steps;
       return DisplayBeginStatus::PENDING;
@@ -290,6 +294,28 @@ static void test_startup_window_outlives_overall_deadline() {
   s.step();
   assert(s.state() == HardenedUploadSessionState::CONFIRMED);
   assert(t.abort_calls == 0);
+}
+
+static void test_extended_startup_window_still_expires() {
+  FakeTransport t;
+  HardenedUploadSession<FakeTransport> s(t, /*deadline_ms=*/1000, /*startup_deadline_ms=*/500);
+  assert(s.begin("https://x/fw.tft", 4096, 1000));
+  t.take_status = TakeStatus::READY;
+  t.take_result = ok_result(4096, 4096, "\"v1\"");
+  s.step();  // stage + send
+  t.reply_window_complete = true;
+  t.now_ms_value = 900;  // overall deadline nearly exhausted
+  push(t, {0x05});
+  s.step();  // final advance -> startup window extended to 1400
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  t.reply_window_complete = false;
+  t.now_ms_value = 1399;  // past the original deadline, inside the extension
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::WAITING_STARTUP);
+  t.now_ms_value = 1400;
+  s.step();
+  assert(s.state() == HardenedUploadSessionState::FAILED);
+  assert(t.abort_calls == 1);
 }
 
 static void test_split_resume_embedded_ack_while_window_open() {
@@ -559,6 +585,7 @@ int main() {
   test_bounded_resume();
   test_missing_restart_times_out();
   test_startup_window_outlives_overall_deadline();
+  test_extended_startup_window_still_expires();
   test_split_resume_embedded_ack_while_window_open();
   test_temporary_no_data_while_window_open();
   test_truncated_at_true_close_fails_closed();
