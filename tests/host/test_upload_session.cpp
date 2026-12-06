@@ -67,6 +67,8 @@ struct FakeTransport {
     last_sent.assign(data, data + len);
     return true;
   }
+  void display_wake() {}
+  bool failed() const { return false; }
   void display_abort() { ++abort_calls; }
   bool reply_complete() const { return reply_window_complete; }
   bool begin_startup_window() { ++begin_startup_window_calls; return startup_window_ok; }

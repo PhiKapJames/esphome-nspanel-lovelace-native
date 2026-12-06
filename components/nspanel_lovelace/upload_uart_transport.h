@@ -43,6 +43,11 @@ class HardenedUploadUartTransport {
         this->state_ = State::FAILED;
         return DisplayBeginStatus::FAILED;
       }
+      // Bounded stale-RX drain: a stale 0x05 must not fake the handshake.
+      for (uint8_t i = 0; i < 64; i++) {
+        uint8_t stale;
+        if (!this->uart_.read_byte(stale)) break;
+      }
       this->total_ = total;
       this->reset_rx_();
       char cmd[64];
@@ -104,9 +109,24 @@ class HardenedUploadUartTransport {
     return DisplayBeginStatus::FAILED;
   }
 
+  void display_wake() {
+    const uint8_t term[3] = {0xFF, 0xFF, 0xFF};
+    this->uart_.write_str("sleep=0");
+    this->uart_.write_array(term, 3);
+    this->uart_.write_str("dim=100");
+    this->uart_.write_array(term, 3);
+    this->uart_.flush();
+  }
+
   bool display_send(uint32_t /*offset*/, const uint8_t *data, uint32_t len) {
     if (this->state_ != State::READY || data == nullptr || len == 0) return false;
     if (this->rx_state_ == RxState::INVALID) {
+      this->state_ = State::FAILED;
+      return false;
+    }
+    // A held startup byte must be consumed by the startup window first.
+    if (this->startup_byte_held_) {
+      this->rx_state_ = RxState::INVALID;
       this->state_ = State::FAILED;
       return false;
     }
@@ -126,6 +146,8 @@ class HardenedUploadUartTransport {
   SubmitStatus submit(const UploadRequest &req) { return upload_worker_try_submit(req); }
   TakeStatus take(UploadResult &out) { return upload_worker_try_take(out); }
 
+  bool failed() const { return this->rx_state_ == RxState::INVALID; }
+
   bool reply_complete() const {
     return this->rx_state_ == RxState::DONE;
   }
@@ -133,7 +155,14 @@ class HardenedUploadUartTransport {
   // Nonblocking read: returns fixed opcode payload bytes only.
   bool read_byte(uint8_t &b) {
     if (this->rx_state_ == RxState::INVALID || this->rx_state_ == RxState::DONE) return false;
-    if (this->rx_state_ == RxState::STARTUP) return this->uart_.read_byte(b);
+    if (this->rx_state_ == RxState::STARTUP) {
+      if (this->startup_byte_held_) {
+        b = this->held_startup_byte_;
+        this->startup_byte_held_ = false;
+        return true;
+      }
+      return this->uart_.read_byte(b);
+    }
 
     if (this->rx_state_ == RxState::BOUNDARY) {
       this->drain_boundary_();
@@ -145,6 +174,14 @@ class HardenedUploadUartTransport {
     if (!this->uart_.read_byte(raw)) return false;
 
     if (this->payload_expected_ == 0) {
+      // Tolerate up to three leading 0xFF bytes (optional terminators that
+      // arrived late) before the opcode. A fourth or any other unexpected byte
+      // is invalid.
+      if (raw == 0xFF && this->leading_ff_ < 3) {
+        this->leading_ff_++;
+        return false;
+      }
+      this->leading_ff_ = 0;
       this->payload_first_ = raw;
       this->payload_len_ = 1;
       if (raw == 0x05) this->payload_expected_ = 1;
@@ -161,6 +198,7 @@ class HardenedUploadUartTransport {
     b = raw;
     if (this->payload_expected_ > 0 && this->payload_len_ >= this->payload_expected_) {
       this->rx_state_ = RxState::BOUNDARY;
+      this->drain_boundary_();
     }
     return true;
   }
@@ -191,11 +229,15 @@ class HardenedUploadUartTransport {
     this->handshake_invalid_ = false;
     this->handshake_done_ = false;
     this->terminator_ff_ = 0;
+    this->leading_ff_ = 0;
+    this->startup_byte_held_ = false;
+    this->held_startup_byte_ = 0;
     this->rx_state_ = RxState::IDLE;
   }
 
   void drain_handshake_rx_() {
-    for (;;) {
+    for (uint8_t i = 0; i < 16; i++) {
+      if (this->uart_.now_ms() >= this->deadline_) return;
       uint8_t raw;
       if (!this->uart_.read_byte(raw)) {
         if (this->ack_seen_ && !this->handshake_invalid_) this->handshake_done_ = true;
@@ -220,9 +262,10 @@ class HardenedUploadUartTransport {
   }
 
   void drain_boundary_() {
-    // Consume up to three optional 0xFF terminators. Anything else (including a
-    // fourth 0xFF) is invalid. Completion does not depend on UART emptiness,
-    // but available terminators are drained eagerly.
+    // Consume up to three optional 0xFF terminators. Completion does not depend
+    // on UART emptiness or terminator arrival. A single non-FF byte that follows
+    // (startup data arriving before the window opens) is held for the startup
+    // window. A second non-FF byte or a fourth 0xFF is invalid.
     while (this->terminator_ff_ < 3) {
       uint8_t raw;
       if (!this->uart_.read_byte(raw)) {
@@ -233,12 +276,27 @@ class HardenedUploadUartTransport {
         this->terminator_ff_++;
         continue;
       }
+      // First non-FF after payload: hold for startup window.
+      if (!this->startup_byte_held_) {
+        this->held_startup_byte_ = raw;
+        this->startup_byte_held_ = true;
+        this->rx_state_ = RxState::DONE;
+        return;
+      }
+      // Second non-FF byte: invalid.
       this->rx_state_ = RxState::INVALID;
       return;
     }
-    // Three terminators consumed; a further byte is invalid.
+    // Three terminators consumed; a further 0xFF is invalid, a non-FF may be
+    // coalesced startup data.
     uint8_t raw;
     if (this->uart_.read_byte(raw)) {
+      if (raw != 0xFF && !this->startup_byte_held_) {
+        this->held_startup_byte_ = raw;
+        this->startup_byte_held_ = true;
+        this->rx_state_ = RxState::DONE;
+        return;
+      }
       this->rx_state_ = RxState::INVALID;
     } else {
       this->rx_state_ = RxState::DONE;
@@ -259,6 +317,9 @@ class HardenedUploadUartTransport {
   bool handshake_invalid_{false};
   bool handshake_done_{false};
   uint8_t terminator_ff_{0};
+  uint8_t leading_ff_{0};
+  bool startup_byte_held_{false};
+  uint8_t held_startup_byte_{0};
   RxState rx_state_{RxState::IDLE};
 };
 

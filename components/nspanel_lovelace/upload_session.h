@@ -39,7 +39,7 @@ enum class DisplayBeginStatus { READY, PENDING, FAILED };
 template <typename Transport> class HardenedUploadSession {
  public:
   explicit HardenedUploadSession(Transport &t, uint64_t overall_deadline_ms = 300000,
-                                 uint64_t startup_deadline_ms = 30000, uint32_t max_resumes = 1)
+                                 uint64_t startup_deadline_ms = 180000, uint32_t max_resumes = 1)
       : t_(t), overall_deadline_ms_(overall_deadline_ms), startup_deadline_ms_(startup_deadline_ms),
         max_resumes_(max_resumes) {}
 
@@ -94,6 +94,7 @@ template <typename Transport> class HardenedUploadSession {
 
   HardenedUploadSessionState state() const { return this->state_; }
   bool confirmed() const { return this->state_ == HardenedUploadSessionState::CONFIRMED; }
+  bool display_started() const { return this->display_started_; }
 
  private:
   static constexpr uint8_t kReadCap = 16;
@@ -189,6 +190,7 @@ template <typename Transport> class HardenedUploadSession {
       this->pending_offset_ = 0;
       this->pending_len_ = out.length;
       this->pending_data_.assign(out.data.begin(), out.data.begin() + out.length);
+      this->t_.display_wake();
       const auto begin = this->t_.display_begin(this->total_);
       if (begin == DisplayBeginStatus::FAILED) {
         this->fail_(false);
@@ -196,6 +198,7 @@ template <typename Transport> class HardenedUploadSession {
       }
       this->display_started_ = true;
       if (begin == DisplayBeginStatus::PENDING) {
+        this->pending_deadline_ = this->deadline_;
         this->state_ = HardenedUploadSessionState::WAITING_HANDSHAKE;
         return;
       }
@@ -262,6 +265,10 @@ template <typename Transport> class HardenedUploadSession {
     const bool drained = this->drain_reply_bytes_(more_available);
     if (!drained) {
       // Cap left unread bytes; malformed/overlong candidate.
+      this->fail_(true);
+      return;
+    }
+    if (this->t_.failed()) {
       this->fail_(true);
       return;
     }

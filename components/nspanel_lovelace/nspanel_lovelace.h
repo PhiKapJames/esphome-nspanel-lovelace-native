@@ -304,6 +304,7 @@ public:
    * If the upload fails for any reason, a power cycle of the display and re-upload will be needed
    */
   bool upload_tft(const std::string &url);
+  bool tft_upload_in_progress() const { return this->is_updating_; }
 #ifdef NSPANEL_TFT_UPLOAD_HARDENED
   void loop_hardened_upload_();
 #endif

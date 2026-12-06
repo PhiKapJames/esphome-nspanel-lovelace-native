@@ -24,9 +24,9 @@ An interrupted upload can leave the display blank until it is flashed again. Rec
 
 `tft_upload_hardened: true` enables the hardened transfer path. It is opt-in and not the default; leave it unset (or `false`) for the legacy uploader.
 
-The hardened path uses a fixed-length reply boundary derived from physical capture: `0x05` is a one-byte ACK and `0x08` is a five-byte resume frame (`0x08` + 4 little-endian offset bytes). No external reply-boundary signal and no UART-empty/timing inference is used. After a payload, at most three optional `0xFF` bytes may be drained as terminators; any extra or non-`0xFF` byte is invalid. The final ACK opens the startup window immediately, and the display's startup event must be confirmed before any reboot; a display that may still be writing is never power-cycled.
+The hardened path uses a fixed-length reply boundary derived from physical capture: `0x05` is a one-byte ACK and `0x08` is a five-byte resume frame (`0x08` + 4 little-endian offset bytes). No external reply-boundary signal and no UART-empty/timing inference is used. After a payload, at most three optional `0xFF` bytes may be drained as terminators; a single non-`0xFF` startup byte coalesced after the final ACK is held for the startup window. Any other extra or non-`0xFF` byte is invalid. The final ACK opens the startup window immediately, and the display's startup event must be confirmed before any reboot; a display that may still be writing is never power-cycled.
 
-Remaining limits: forced-interruption capture was not reproduced, so an interruption mid-write is not covered; coalesced startup bytes are assumed to follow the final ACK. Physical UART timing and restart behaviour remain unverified on hardware.
+Remaining limits: forced-interruption capture was not reproduced, so an interruption mid-write is not covered. Physical UART timing and restart behaviour remain unverified on hardware.
 
 ## Build variants
 

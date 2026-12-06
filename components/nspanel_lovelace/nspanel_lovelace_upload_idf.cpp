@@ -243,7 +243,7 @@ bool NSPanelLovelace::upload_tft(const std::string &url /*, uint32_t baud_rate*/
   }
   s_hardened_uart_seam = new HardenedUploadUartSeam{this->parent_};
   s_hardened_uart_transport = new HardenedUploadUartTransport<HardenedUploadUartSeam>(*s_hardened_uart_seam, this->update_baud_rate_);
-  s_hardened_upload_session = new HardenedUploadSession<HardenedUploadUartTransport<HardenedUploadUartSeam>>(*s_hardened_uart_transport, 300000, 30000, 1);
+  s_hardened_upload_session = new HardenedUploadSession<HardenedUploadUartTransport<HardenedUploadUartSeam>>(*s_hardened_uart_transport, 300000, 180000, 1);
   this->is_updating_ = true;
   if (!s_hardened_upload_session->begin(url, 0, 5000)) {
     ESP_LOGE(TAG, "Hardened TFT upload staging failed");
@@ -541,7 +541,13 @@ void NSPanelLovelace::loop_hardened_upload_() {
     App.safe_reboot();
   } else if (state == HardenedUploadSessionState::FAILED) {
     ESP_LOGE(TAG, "Hardened TFT upload failed");
-    this->tft_startup_unconfirmed_ = true;
+    const bool addressed = s_hardened_upload_session->display_started();
+    this->flush();
+    if (this->parent_->get_baud_rate() != this->default_baud_rate_) {
+      this->parent_->set_baud_rate(this->default_baud_rate_);
+      this->parent_->load_settings();
+    }
+    if (addressed) this->tft_startup_unconfirmed_ = true;
     delete s_hardened_upload_session; s_hardened_upload_session = nullptr;
     delete s_hardened_uart_transport; s_hardened_uart_transport = nullptr;
     delete s_hardened_uart_seam; s_hardened_uart_seam = nullptr;
