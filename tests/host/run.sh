@@ -13,7 +13,7 @@ status=0
 # The weather panel tests compare production date keys against localtime under
 # a known timezone.
 export TZ=UTC
-for test in test_helpers test_list_storage test_list_parser test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_upload_response test_upload_http test_upload_job test_upload_worker test_upload_worker_idf test_upload_staging test_upload_reply test_upload_startup test_upload_admission test_upload_session test_upload_uart_transport test_upload_end test_upload_baud_fallback; do
+for test in test_helpers test_list_storage test_list_parser test_display_dim test_process_command test_weather_forecast test_weather_panel test_display_queue test_itext_render test_upload_response test_upload_http test_upload_job test_upload_worker test_upload_worker_idf test_upload_staging test_upload_reply test_upload_startup test_upload_admission test_upload_session test_upload_uart_transport test_upload_end test_upload_baud_fallback; do
   echo "--- $test ---"
   want_json=no
   json_flags=""
@@ -25,7 +25,7 @@ for test in test_helpers test_list_storage test_list_parser test_display_dim tes
   if [ "$test" = test_display_queue ]; then pages=real-pages; fi
   python3 "$here/panel_sources.py" "$component" "$out" "$want_json" "$pages"
   set --
-  if [ "$test" = test_display_dim ] || [ "$test" = test_process_command ] || [ "$test" = test_weather_panel ] || [ "$test" = test_display_queue ] || [ "$test" = test_upload_end ] || [ "$test" = test_upload_baud_fallback ]; then
+  if [ "$test" = test_display_dim ] || [ "$test" = test_process_command ] || [ "$test" = test_weather_panel ] || [ "$test" = test_display_queue ] || [ "$test" = test_itext_render ] || [ "$test" = test_upload_end ] || [ "$test" = test_upload_baud_fallback ]; then
     for file in config entity page_item_base page_base page_items pages card_base card_items cards page_manager page_item_visitor; do
       set -- "$@" "$component/$file.cpp"
     done
