@@ -106,6 +106,127 @@ int main() {
     bool ok = parse_ha_list(list, out);
     check(!ok && out.empty(), "parse_ha_list: invalid UTF-8 rejected");
   }
+  // trailing comma accepted
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a',]", out);
+    check(ok && same(out, {"a"}), "parse_ha_list: trailing comma accepted");
+  }
+  // leading comma rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[,'a']", out);
+    check(!ok && out.empty(), "parse_ha_list: leading comma rejected");
+  }
+  // doubled comma rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a',,'b']", out);
+    check(!ok && out.empty(), "parse_ha_list: doubled comma rejected");
+  }
+  // missing comma between items rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a' 'b']", out);
+    check(!ok && out.empty(), "parse_ha_list: missing comma rejected");
+  }
+  // empty quoted item rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['']", out);
+    check(!ok && out.empty(), "parse_ha_list: empty quoted item rejected");
+  }
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a','','b']", out);
+    check(!ok && out.empty(), "parse_ha_list: empty item in list rejected");
+  }
+  // bare None inside list rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[None]", out);
+    check(!ok && out.empty(), "parse_ha_list: bare None in list rejected");
+  }
+  // unmatched double quote rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[\"a", out);
+    check(!ok && out.empty(), "parse_ha_list: unmatched quote rejected");
+  }
+  // backslash at end of input rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['a\\", out);
+    check(!ok && out.empty(), "parse_ha_list: trailing backslash rejected");
+  }
+  // \\u escape
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\u00e9']", out);
+    check(ok && out.size() == 1 && out[0] == std::string("\xc3\xa9"), "parse_ha_list: u escape decoded");
+  }
+  // \\U escape
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\U0001f600']", out);
+    check(ok && out.size() == 1, "parse_ha_list: U escape accepted");
+  }
+  // \\xa0 content asserted
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\\xa0']", out);
+    check(ok && out.size() == 1 && out[0] == std::string("\xc2\xa0"), "parse_ha_list: xa0 decoded content");
+  }
+  // raw valid multi-byte UTF-8 item
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['\xc3\xa9']", out);
+    check(ok && out.size() == 1 && out[0] == std::string("\xc3\xa9"), "parse_ha_list: raw UTF-8 item");
+  }
+  // 255-byte prefix + 2-byte UTF-8 char = 257 bytes rejected
+  {
+    std::string item = std::string(255, 'a') + "\xc3\xa9";
+    std::string list = "['" + item + "']";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out);
+    check(!ok && out.empty(), "parse_ha_list: 257-byte item rejected");
+  }
+  // exactly 256 bytes accepted
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("['" + std::string(256, 'a') + "']", out);
+    check(ok && out.size() == 1 && out[0].size() == 256, "parse_ha_list: 256-byte item accepted");
+  }
+  // exactly 15 items accepted
+  {
+    std::string list = "[";
+    for (int i = 0; i < 15; ++i) {
+      if (i) list += ",";
+      list += "'a'";
+    }
+    list += "]";
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(list, out);
+    check(ok && out.size() == 15, "parse_ha_list: 15 items accepted");
+  }
+  // enum prefix malformed
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[<Foo>, :'x'>]", out);
+    check(!ok && out.empty(), "parse_ha_list: malformed enum prefix rejected");
+  }
+  // enum value with spaces and ] inside quoted text
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[<Foo.Bar: 'x y] z'>]", out);
+    check(ok && same(out, {"x y] z"}), "parse_ha_list: enum value with spaces and bracket");
+  }
+  // enum value with spaces
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list("[<ColorMode.HS: 'hs value'>]", out);
+    check(ok && same(out, {"hs value"}), "parse_ha_list: enum value with space");
+  }
   // spaces around
   {
     std::vector<std::string> out;

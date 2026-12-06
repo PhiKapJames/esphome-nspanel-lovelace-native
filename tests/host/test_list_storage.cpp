@@ -3,7 +3,11 @@
 // helpers.h defines psram_string/psram_vector either as PSRAM-allocating types
 // (when USE_PSRAM is defined) or as plain std::string/std::vector (host build).
 // This test exercises the vector contract that the upcoming list-attribute
-// migration depends on; it does not prove target PSRAM allocation.
+// migration depends on. With -DUSE_PSRAM (and the test-only heap_caps_malloc/
+// free fakes in esp_heap_caps.h) it also exercises the PSRAMAllocator
+// allocate/deallocate/copy/clear paths, but it is NOT a model of target PSRAM
+// behaviour (no SPIRAM, no allocation limits or failure modes); target PSRAM
+// allocation remains unverified.
 //
 // Build and run via tests/host/run.sh.
 
@@ -28,10 +32,10 @@ static void check(bool ok, const char *what) {
 
 int main() {
   psram_vector<psram_string> v;
-  std::vector<std::string> expected;
+  psram_vector<psram_string> expected;
   expected.reserve(15);
   for (int i = 0; i < 15; ++i) {
-    std::string s(256, 'a');
+    psram_string s(256, 'a');
     s[0] = static_cast<char>('A' + i);
     s[255] = static_cast<char>('0' + (i % 10));
     v.push_back(s);

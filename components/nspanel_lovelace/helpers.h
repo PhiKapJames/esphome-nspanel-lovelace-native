@@ -475,8 +475,10 @@ inline size_t utf8_scalar_size(const std::string &s, size_t pos) {
 
 // Bounded parser for HA Python-repr list attributes. Accepts quoted strings with
 // escapes, enum members <Enum.X: 'value'> (stored as value), and empty/None/
-// none/[] as empty success. Rejects malformed input and invalid UTF-8 without
-// partial commit. Bounded to max_items items and max_item_bytes per item.
+// none/[] as empty success. Rejects malformed input, empty items, and invalid
+// UTF-8 without partial commit. Bounded to max_items items and max_item_bytes
+// per item. An empty decoded item (including a bare None inside a list) is
+// rejected rather than silently dropped.
 inline bool parse_ha_list(const std::string &value, std::vector<std::string> &out,
                           size_t max_items = 15, size_t max_item_bytes = 256) {
   out.clear();
@@ -556,13 +558,17 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
   }
 
   size_t item_count = 0;
+  bool expect_item = true;
   while (i < inner.size()) {
     skipws();
     if (i >= inner.size()) break;
     if (inner[i] == ',') {
-      ++i; // separator (trailing comma allowed)
+      if (expect_item) return false; // leading or doubled comma
+      ++i;
+      expect_item = true;
       continue;
     }
+    if (!expect_item) return false; // missing comma between items
     if (item_count >= max_items) return false;
     ++item_count;
 
@@ -570,19 +576,32 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
     if (inner[i] == '<') {
       size_t colon = inner.find(':', i);
       if (colon == std::string::npos) return false;
-      // prefix between < and : must be non-empty
+      // No '>' or quote may appear before the colon.
+      for (size_t k = i + 1; k < colon; ++k) {
+        if (inner[k] == '>' || inner[k] == '\'' || inner[k] == '"') return false;
+      }
       std::string prefix = inner.substr(i + 1, colon - i - 1);
-      size_t pfirst = prefix.find_first_not_of(" \t\r\n");
-      if (pfirst == std::string::npos) return false;
+      // trim
+      size_t pf = prefix.find_first_not_of(" \t\r\n");
+      size_t pl = prefix.find_last_not_of(" \t\r\n");
+      if (pf == std::string::npos) return false;
+      prefix = prefix.substr(pf, pl - pf + 1);
+      // validate prefix shape: [A-Za-z_][A-Za-z0-9_.]*
+      if (prefix.empty() || !( (prefix[0] >= 'A' && prefix[0] <= 'Z') ||
+                                (prefix[0] >= 'a' && prefix[0] <= 'z') ||
+                                prefix[0] == '_' )) return false;
+      for (size_t k = 1; k < prefix.size(); ++k) {
+        char c = prefix[k];
+        if (!( (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '.' )) return false;
+      }
       size_t i2 = colon + 1;
-      // skip ws
       while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
                                     inner[i2] == '\r' || inner[i2] == '\n'))
         ++i2;
       if (i2 >= inner.size()) return false;
       std::string val;
       if (!parse_quoted(i2, val)) return false;
-      // skip ws
       while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
                                     inner[i2] == '\r' || inner[i2] == '\n'))
         ++i2;
@@ -595,7 +614,7 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
       if (!parse_quoted(i, val)) return false;
       item = std::move(val);
     } else {
-      // bare None/none token
+      // bare None/none token -> decodes to empty, rejected below
       if (inner.compare(i, 4, "None") == 0) {
         size_t j = i + 4;
         if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||
@@ -616,12 +635,16 @@ inline bool parse_ha_list(const std::string &value, std::vector<std::string> &ou
     }
 
     if (item.size() > max_item_bytes) return false;
-    if (!item.empty()) result.push_back(std::move(item));
+    if (item.empty()) return false; // fail-closed on empty items
+    if (!valid_utf8(item)) return false;
+    result.push_back(std::move(item));
+    expect_item = false;
 
     skipws();
     if (i >= inner.size()) break;
     if (inner[i] == ',') {
       ++i;
+      expect_item = true;
       continue;
     }
     return false;
