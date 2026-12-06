@@ -108,9 +108,11 @@ int main() {
     assert(!p.is_updating_);
     const int feeds = host_feed_wdt_calls;
     assert(feeds > 0);
-    // Capped 256-byte passes: not one unbounded pass, not per-byte feeding.
-    assert(feeds >= (5000 + 7) / 256);
-    assert(feeds <= (5000 + 7) / 256 + 2);
+    // 256-byte pass cap; the final pass that finds "startup" exits before feeding.
+    const int pass_cap = 256;
+    const int expected_passes = (5000 + 7) / pass_cap;
+    assert(feeds >= expected_passes);
+    assert(feeds <= expected_passes + 2);
   }
 
   // Deadline crossing during RX must not accept a match.

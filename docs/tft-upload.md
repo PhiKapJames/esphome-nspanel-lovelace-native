@@ -18,7 +18,7 @@ Once this component is running on the ESP32, Home Assistant exposes an `upload_t
 
 The [basic example](../examples/basic-example.yaml) tries the upload up to **3 times** in total, power-cycling the display once before the first attempt.
 
-An interrupted upload can leave the display blank until it is flashed again. If the upload ended without a confirmed startup, do not power-cycle automatically; toggle the `Screen Power` switch off and on, then upload again to recover it. Recovery after an unconfirmed startup needs a fresh `upload_tft` service call, which the example script uses to clear the latch and power-cycle the display, so wait out the ~3-minute write window first.
+An interrupted upload can leave the display blank until it is flashed again. Recovery after an unconfirmed startup is a fresh `upload_tft` call: it clears the latch and, in the [basic example](../examples/basic-example.yaml), power-cycles the display before the first attempt, so wait out the ~3-minute write window before calling it and do not toggle Screen Power separately.
 
 ## Hardened upload (experimental, opt-in)
 
