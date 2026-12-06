@@ -153,7 +153,10 @@ bool is_connected() { ++connectivity_checks; return false; }
 #endif
 namespace api {
 struct CustomAPIDevice {
-  template<class... Args> void subscribe_homeassistant_state(Args&&...) {}
+  static inline int host_subscribe_homeassistant_state_calls = 0;
+  template<class... Args> void subscribe_homeassistant_state(Args&&...) {
+    ++host_subscribe_homeassistant_state_calls;
+  }
 };
 struct APIServer {
   bool state_subscribed = false;
