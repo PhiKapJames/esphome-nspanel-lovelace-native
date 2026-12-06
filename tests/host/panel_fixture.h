@@ -163,8 +163,16 @@ bool is_connected() { ++connectivity_checks; return connected; }
 #endif
 namespace api {
 struct CustomAPIDevice {
+  static inline int host_subscribe_homeassistant_state_calls = 0;
   template<typename Ret, typename Class, typename... Args>
-  void subscribe_homeassistant_state(Ret (Class::*callback)(Args...), const std::string &entity_id);
+  void subscribe_homeassistant_state(Ret (Class::*callback)(Args...), const std::string &entity_id) {
+    ++host_subscribe_homeassistant_state_calls;
+    if (!global_api_server) return;
+    auto f = [this, callback, entity_id](std::string value) {
+      (static_cast<Class *>(this)->*callback)(entity_id, value);
+    };
+    global_api_server->subscribe_home_assistant_state(entity_id, std::optional<std::string>(), std::move(f));
+  }
 };
 struct APIServer {
   bool state_subscribed = false;
@@ -183,14 +191,6 @@ struct APIServer {
 };
 APIServer *global_api_server = nullptr;
 
-template<typename Ret, typename Class, typename... Args>
-void CustomAPIDevice::subscribe_homeassistant_state(Ret (Class::*callback)(Args...), const std::string &entity_id) {
-  if (!global_api_server) return;
-  auto f = [this, callback, entity_id](std::string value) {
-    (static_cast<Class *>(this)->*callback)(entity_id, value);
-  };
-  global_api_server->subscribe_home_assistant_state(entity_id, std::optional<std::string>(), std::move(f));
-}
 }
 namespace api {
 // Stub of esphome::api::HomeAssistantServiceCallAction<>: only play() is
