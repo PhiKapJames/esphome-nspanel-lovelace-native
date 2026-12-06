@@ -73,6 +73,9 @@ fi
 rm -rf "$out_psram"
 
 # USE_PSRAM compile+run leg for the dispatch/index sites in test_process_command.
+# Regression coverage only, not a demonstrated reproduction: under host gnu++17
+# std::string(psram_string) may be well-formed via the string-view constructor,
+# while the target C++20 build is the one that failed.
 echo "--- test_process_command (PSRAM) ---"
 out_psram2=$(mktemp -d "${TMPDIR:-/tmp}/nspanel-tests-psram2.XXXXXX")
 printf '#ifndef USE_PSRAM\n#error USE_PSRAM not defined\n#endif\nint main(){return 0;}\n' > "$out_psram2/guard.cpp"

@@ -151,6 +151,8 @@ void Entity::set_state(const std::string &state) {
 }
 
 bool Entity::has_attribute(ha_attr_type attr) const {
+  if (attr == ha_attr_type::effect_list) return !effects_.empty();
+  if (attr == ha_attr_type::source_list || attr == ha_attr_type::options) return !selection_options_.empty();
   if (attr == ha_attr_type::supported_color_modes) return !supported_color_modes_.empty();
   if (attr == ha_attr_type::preset_modes) return !preset_modes_.empty();
   if (attr == ha_attr_type::swing_modes) return !swing_modes_.empty();
@@ -163,7 +165,7 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
   auto &slot = attributes_[static_cast<size_t>(attr)];
   if (attr == ha_attr_type::effect_list) {
     psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) effects_ = std::move(parsed);
+    if (parse_ha_list(value, parsed, 15, 256, true)) { effects_ = std::move(parsed); slot.clear(); }
     else { effects_.clear(); slot.clear(); ESP_LOGW("nspanel_lovelace", "effect_list parse failed; non-standard sender?"); }
   }
   const bool selection_list =
@@ -226,6 +228,8 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     psram_vector<psram_string> parsed;
     if (parse_ha_list(value, parsed, 15, 256, true)) hvac_modes_ = std::move(parsed);
     else hvac_modes_.clear();
+    slot.clear();
+  } else if (attr == ha_attr_type::effect_list) {
     slot.clear();
   } else if (attr == ha_attr_type::source_list ||
       attr == ha_attr_type::options) {

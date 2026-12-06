@@ -1577,6 +1577,18 @@ static void test_supported_color_modes_enum_positive_regression() {
   check(light_temperature_field() == "78", "enum-repr supported_color_modes positive case recognized");
 }
 
+
+static void test_effect_list_slot_agreement_regression() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  light->set_attribute(ha_attr_type::effect_list, "['fx1','fx2']");
+  check(light->get_effects().size() == 2 && light->has_attribute(ha_attr_type::effect_list),
+        "effect_list has_attribute agrees with get_effects on success");
+  light->set_attribute(ha_attr_type::effect_list, "['bad");
+  check(light->get_effects().empty() && !light->has_attribute(ha_attr_type::effect_list),
+        "effect_list has_attribute agrees with get_effects on failure");
+}
+
 int main() {
   api::APIServer server;
   server.state_subscribed = true;
@@ -1607,11 +1619,11 @@ int main() {
   test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
+  test_effect_list_slot_agreement_regression();
   test_supported_color_modes_enum_positive_regression();
   test_supported_color_modes_enum_regression();
   test_mode_list_comma_regression();
   test_mode_list_truncation_regression();
-  test_supported_color_modes_enum_regression();
   test_fan_preset_sanitization_regression();
   test_hvac_modes_render_regression();
   return failures != 0;

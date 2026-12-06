@@ -385,6 +385,23 @@ int main() {
     bool ok = parse_ha_list(R"(['\n'])", out);
     check(ok && out.size() == 1 && out[0] == std::string("\n", 1), "parse_ha_list: escaped LF accepted");
   }
+  // C1 control rejected
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\x85'])", out);
+    check(!ok && out.empty(), "parse_ha_list: \\x85 rejected");
+  }
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\u009b'])", out);
+    check(!ok && out.empty(), "parse_ha_list: \\u009b rejected");
+  }
+  // non-breaking space accepted
+  {
+    std::vector<std::string> out;
+    bool ok = parse_ha_list(R"(['\u00a0'])", out);
+    check(ok && out.size() == 1, "parse_ha_list: \\u00a0 accepted");
+  }
   // truncate + oversize skips item
   {
     std::string list = "['" + std::string(257, 'a') + "','b']";

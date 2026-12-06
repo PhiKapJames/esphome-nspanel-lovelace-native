@@ -404,6 +404,7 @@ inline bool decode_ha_list_escape(const std::string &value, size_t &pos, size_t 
   // Reject C0 control bytes from hex escapes except tab/LF/CR (named escapes
   // \\t/\\n/\\r remain allowed via the named-escape path).
   if (scalar < 0x20 && scalar != 0x09 && scalar != 0x0A && scalar != 0x0D) return false;
+  if (scalar >= 0x7F && scalar <= 0x9F) return false;
   if (scalar < 0x80) {
     bytes[0] = static_cast<char>(scalar);
     length = 1;
@@ -502,8 +503,10 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
         // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items,
         // except raw tab (0x09) which is allowed. Escaped sequences such as
         // \\n and \\t remain allowed via the escape path above.
-        if (scalar_len == 1 && static_cast<unsigned char>(inner[idx]) < 0x20 &&
-            inner[idx] != '\t') return false;
+        if (scalar_len == 1) {
+          unsigned char b = static_cast<unsigned char>(inner[idx]);
+          if ((b < 0x20 && b != '\t') || (b >= 0x7F && b <= 0x9F)) return false;
+        }
         for (size_t k = 0; k < scalar_len; ++k) bytes[k] = inner[idx + k];
         length = scalar_len;
         idx += scalar_len;
@@ -529,10 +532,6 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
     }
     if (idx >= inner.size()) return false; // no closing quote
     idx++; // consume closing quote
-    if (decoded.size() > max_item_bytes) {
-      if (truncate) { result.clear(); return true; }
-      return false;
-    }
     if (!valid_utf8(decoded)) return false;
     result = std::move(decoded);
     return true;
