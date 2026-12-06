@@ -546,6 +546,11 @@ enum class ha_attr_type : uint8_t {
   temperature,
   temperature_unit,
   forecast,
+  humidity,
+  pressure,
+  wind_speed,
+  wind_bearing,
+  visibility,
   // timer
   duration,
   remaining,
@@ -619,6 +624,11 @@ static constexpr const char* ha_attr_names [] = {
   "temperature",
   "temperature_unit",
   "forecast",
+  "humidity",
+  "pressure",
+  "wind_speed",
+  "wind_bearing",
+  "visibility",
   // timer
   "duration",
   "remaining",

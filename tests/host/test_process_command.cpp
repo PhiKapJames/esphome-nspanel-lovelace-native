@@ -499,6 +499,32 @@ static void test_effect_utf8() {
   check(calls.empty(), "16th effect is not selectable");
 }
 
+static void test_select_truncation() {
+  Panel panel;
+  auto sel = panel.create_entity("select.test");
+  panel.create_page<EntitiesCard>("select-page")->add_item(std::make_shared<EntitiesCardEntityItem>("select", sel));
+  std::string list = "[";
+  for (int i = 0; i < 16; ++i) {
+    if (i) list += ",";
+    list += "'o" + std::to_string(i) + "'";
+  }
+  list += "]";
+  panel.on_entity_attribute_update_("select.test", "options", list);
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupInSel,uuid.select");
+  panel.submit_fixture_picker("select", sel.get());
+  // 15 rendered slots
+  check(!display.empty() && display.front().find("~o0?o1?o2?o3?o4?o5?o6?o7?o8?o9?o10?o11?o12?o13?o14~") != std::string::npos,
+        "select truncates 16 options to 15 rendered slots");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.select,mode-select,14");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "select.test"}, {"option", "o14"}},
+        "select 15th option (index 14) dispatches");
+  calls.clear();
+  panel.frame("event,buttonPress2,uuid.select,mode-select,15");
+  check(calls.empty(), "select 16th option (index 15) is not dispatched");
+}
+
 static void test_uuid() {
   Panel panel;
   const auto cover = panel.create_entity("cover.test");
@@ -1456,6 +1482,187 @@ static void test_light_color_temp_kelvin() {
   check(calls.empty(), "missing/invalid kelvin attrs do not produce service call");
 }
 
+static void test_mode_list_comma_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  climate->set_attribute(ha_attr_type::preset_modes, "['Eco, low','High']");
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,0");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "climate.test"}, {"preset_mode", "Eco, low"}},
+        "preset mode value containing comma renders as one option");
+}
+
+static void test_mode_list_truncation_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  std::string list = "[";
+  for (int i = 0; i < 16; ++i) {
+    if (i) list += ",";
+    list += "'m" + std::to_string(i) + "'";
+  }
+  list += "]";
+  climate->set_attribute(ha_attr_type::preset_modes, list);
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,0");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "climate.test"}, {"preset_mode", "m0"}},
+        "16-item mode list keeps index 0 aligned after truncation");
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,14");
+  check(calls.size() == 1 && calls.front().data == Data{{"entity_id", "climate.test"}, {"preset_mode", "m14"}},
+        "16-item mode list keeps index 14 aligned after truncation");
+  calls.clear();
+  panel.frame("event,buttonPress2,climate.test,mode-preset_modes,15");
+  check(calls.empty(), "16-item mode list truncates index 15");
+}
+
+static void test_supported_color_modes_enum_regression() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "[<ColorMode.X: 'xcolor_temp'>]");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.light");
+  check(light_temperature_field() == "disable", "enum-repr supported_color_modes exact membership");
+}
+
+
+static void test_fan_preset_sanitization_regression() {
+  Panel panel;
+  auto fan = panel.create_entity("fan.test");
+  auto page = panel.create_page<EntitiesCard>("fan-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("fan", fan));
+  fan->set_state("on");
+  fan->set_attribute(ha_attr_type::preset_modes, "['a?b','c']");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupFan,uuid.fan");
+  std::string out;
+  for (const auto &m : display) out += m + "\n";
+  check(out.find("a_b") != std::string::npos && out.find("a?b") == std::string::npos,
+        "fan preset value containing '?' renders sanitized");
+}
+
+static void test_weather_card_row_render() {
+  // Weather card row: condition icon + temperature in the value field.
+  {
+    auto weather = std::make_shared<Entity>("weather.lab", "weather");
+    weather->set_state("sunny");
+    weather->set_attribute(ha_attr_type::temperature, "21.5");
+    weather->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem item("w", weather);
+    const std::string expected = std::string("text~uuid.w~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
+    check(item.render() == expected, "weather card row renders condition icon plus temperature");
+
+    auto distinct = std::make_shared<Entity>("weather.distinct", "weather");
+    distinct->set_state("sunny");
+    distinct->set_attribute(ha_attr_type::temperature, "21.5");
+    distinct->set_attribute(ha_attr_type::temperature_unit, "K");
+    EntitiesCardEntityItem distinct_item("k", distinct);
+    const std::string expected_distinct = std::string("text~uuid.k~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5K";
+    check(distinct_item.render() == expected_distinct, "weather card row preserves a distinctive attribute unit");
+
+    Configuration::set_temperature_unit(temperature_unit_t::fahrenheit);
+    auto fallback = std::make_shared<Entity>("weather.fallback", "weather");
+    fallback->set_state("sunny");
+    fallback->set_attribute(ha_attr_type::temperature, "21.5");
+    EntitiesCardEntityItem fallback_item("f", fallback);
+    const std::string expected_fallback = std::string("text~uuid.f~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260F";
+    check(fallback_item.render() == expected_fallback, "weather card row falls back to the configured temperature unit");
+    Configuration::set_temperature_unit(temperature_unit_t::celcius);
+
+    auto missing = std::make_shared<Entity>("weather.missing", "weather");
+    missing->set_state("sunny");
+    EntitiesCardEntityItem missing_item("m", missing);
+    const std::string expected_missing = std::string("text~uuid.m~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
+    check(missing_item.render() == expected_missing, "weather card row with missing temperature renders icon only");
+
+    auto stale = std::make_shared<Entity>("weather.stale", "weather");
+    stale->set_state("sunny");
+    stale->set_attribute(ha_attr_type::temperature, "21.5");
+    stale->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem stale_item("s", stale);
+    const std::string expected_stale_before = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
+    check(stale_item.render() == expected_stale_before, "weather card row renders before an empty temperature delivery");
+    stale->set_attribute(ha_attr_type::temperature, "");
+    const std::string expected_stale_after = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
+    check(stale_item.render() == expected_stale_after, "weather card row clears a stale temperature after an empty delivery");
+
+    auto unknown = std::make_shared<Entity>("weather.unknown", "weather");
+    unknown->set_state("frob");
+    unknown->set_attribute(ha_attr_type::temperature, "18.0");
+    unknown->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem unknown_item("u", unknown);
+    const std::string expected_unknown = std::string("text~uuid.u~") + CHAR8_CAST(icon_t::alert_circle_outline) + "~63878~~18.0\302\260C";
+    check(unknown_item.render() == expected_unknown, "weather card row with unknown condition uses default icon");
+  }
+}
+
+static void test_hvac_modes_render_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  auto page = panel.create_page<EntitiesCard>("climate-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("climate", climate));
+  climate->set_state("heat");
+  climate->set_attribute(ha_attr_type::hvac_modes, "['cool','heat']");
+  ThermoCard thermo("thermo", climate);
+  std::string buffer;
+  thermo.render(buffer);
+  // exact mode field: ...~active~mode (mode is the field value)
+  check(buffer.find("~0~cool") != std::string::npos, "hvac_modes render includes inactive cool field");
+  check(buffer.find("~1~heat") != std::string::npos, "hvac_modes render includes active heat field");
+}
+
+static void test_hvac_modes_nine_clamped_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  auto page = panel.create_page<EntitiesCard>("climate-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("climate", climate));
+  climate->set_state("heat");
+  climate->set_attribute(ha_attr_type::hvac_modes,
+      "['off','heat','cool','heat_cool','auto','dry','fan_only','eco','aux']");
+  ThermoCard thermo("thermo", climate);
+  std::string buffer;
+  thermo.render(buffer);
+  // 9 modes supplied: render first 8 only, no 9th, no size_t underflow/padding explosion.
+  check(buffer.find("~1~heat") != std::string::npos, "hvac_modes 9: active heat rendered");
+  check(buffer.find("~0~fan_only") != std::string::npos, "hvac_modes 9: 8th mode rendered");
+  check(buffer.find("aux") == std::string::npos, "hvac_modes 9: 9th mode not rendered");
+}
+
+
+static void test_supported_color_modes_enum_positive_regression() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("light", light));
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "[<ColorMode.COLOR_TEMP: 'color_temp'>]");
+  light->set_attribute(ha_attr_type::color_mode, "color_temp");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  display.clear();
+  panel.frame("event,pageOpenDetail,popupLight,uuid.light");
+  check(light_temperature_field() == "78", "enum-repr supported_color_modes positive case recognized");
+}
+
+
+static void test_effect_list_slot_agreement_regression() {
+  Panel panel;
+  auto light = panel.create_entity("light.test");
+  light->set_attribute(ha_attr_type::effect_list, "['fx1','fx2']");
+  check(light->get_effects().size() == 2 && light->has_attribute(ha_attr_type::effect_list),
+        "effect_list has_attribute agrees with get_effects on success");
+  light->set_attribute(ha_attr_type::effect_list, "['bad");
+  check(light->get_effects().empty() && !light->has_attribute(ha_attr_type::effect_list),
+        "effect_list has_attribute agrees with get_effects on failure");
+}
+
 int main() {
   api::APIServer server;
   server.state_subscribed = true;
@@ -1473,6 +1680,7 @@ int main() {
   test_light_color_temp_kelvin();
   test_light_temperature_refresh();
   test_effect_utf8();
+  test_select_truncation();
   test_cover_popup();
   test_details();
   test_thermostat_steps();
@@ -1482,8 +1690,17 @@ int main() {
   test_unlock_card_press();
   test_pin_trace_redacted_but_callback_raw();
   test_chart_card_render();
+  test_weather_card_row_render();
   test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
+  test_effect_list_slot_agreement_regression();
+  test_supported_color_modes_enum_positive_regression();
+  test_supported_color_modes_enum_regression();
+  test_mode_list_comma_regression();
+  test_mode_list_truncation_regression();
+  test_fan_preset_sanitization_regression();
+  test_hvac_modes_render_regression();
+  test_hvac_modes_nine_clamped_regression();
   return failures != 0;
 }

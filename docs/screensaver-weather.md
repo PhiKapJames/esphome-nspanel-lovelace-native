@@ -1,6 +1,6 @@
 # Screensaver weather
 
-Configure one Home Assistant weather entity. The component calls `weather.get_forecasts` with `type: daily` and renders the earliest four upcoming days in the screensaver. Current conditions (state, temperature and unit) continue to come from the same entity.
+Configure one Home Assistant weather entity. The component calls `weather.get_forecasts` with `type: daily` and renders the earliest four upcoming days in the screensaver. Current conditions (state, temperature and unit) continue to come from the same entity. When the temperature attribute is absent, the screensaver shows a blank temperature value (intentional).
 
 ```yaml
 screensaver:
@@ -10,6 +10,8 @@ screensaver:
 ```
 
 The provider must support daily forecasts. If the reply is unsupported or fails, current conditions stay intact and the forecast slots are blanked with a rate-limited diagnostic. No Home Assistant automation, template sensor, or provider credential is needed: the panel uses its normal API action permission to call `weather.get_forecasts`.
+
+Only `state`, `temperature` and `temperature_unit` are subscribed for weather (same count as before the extra-attribute expansion); other weather attributes remain in storage for future card rendering but are not subscribed by default.
 
 Screensaver weather icons use their condition's default colour. To pin them to one colour, set `screensaver.weather.icon_color`; it applies to the main icon and all four forecast icons. See [Icons and colours](../README.md#icons) for the accepted formats.
 

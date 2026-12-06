@@ -68,8 +68,13 @@ public:
     return val.empty() ? default_value : val;
   }
   void set_attribute(ha_attr_type attr, const std::string &value);
-  const std::vector<std::string> &get_effects() const { return effects_; }
-  const std::vector<std::string> &get_selection_options() const { return selection_options_; }
+  const psram_vector<psram_string> &get_effects() const { return effects_; }
+  const psram_vector<psram_string> &get_selection_options() const { return selection_options_; }
+  const psram_vector<psram_string> &get_supported_color_modes() const { return supported_color_modes_; }
+  const psram_vector<psram_string> &get_preset_modes() const { return preset_modes_; }
+  const psram_vector<psram_string> &get_swing_modes() const { return swing_modes_; }
+  const psram_vector<psram_string> &get_fan_modes() const { return fan_modes_; }
+  const psram_vector<psram_string> &get_hvac_modes() const { return hvac_modes_; }
 
   void set_ha_service(const std::string &service,
                       const std::map<std::string, std::string> &data,
@@ -79,8 +84,13 @@ public:
   const std::map<std::string, std::string> &get_ha_service_data_template() const { return ha_service_data_template_; }
 
 protected:
-  std::vector<std::string> effects_;
-  std::vector<std::string> selection_options_;
+  psram_vector<psram_string> effects_;
+  psram_vector<psram_string> selection_options_;
+  psram_vector<psram_string> supported_color_modes_;
+  psram_vector<psram_string> preset_modes_;
+  psram_vector<psram_string> swing_modes_;
+  psram_vector<psram_string> fan_modes_;
+  psram_vector<psram_string> hvac_modes_;
   std::string entity_id_;
   const char *type_ = nullptr;
   bool type_overridden_ = false;
@@ -94,6 +104,8 @@ protected:
       psram_vector<psram_string>(static_cast<size_t>(ha_attr_type::_count));
   std::vector<IEntitySubscriber*> targets_;
   bool enable_notifications_ = false;
+  // Warn once per entity on list parse failure; repeats go to V.
+  bool list_parse_warned_ = false;
 
   void notify_type_change(const char *type);
   void notify_state_change(const std::string &state);

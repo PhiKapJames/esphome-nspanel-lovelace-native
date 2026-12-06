@@ -697,6 +697,60 @@ def test_status_icon_entity_only_uses_default_glyph(tmp_path: Path) -> None:
     assert_no_none_tokens(src)
 
 
+def test_codegen_itext_grid_display_name(tmp_path: Path) -> None:
+    """Grid tiles render an iText pseudo-entity's text as their display name;
+    entities and media tiles keep the 2-arg constructor (name+value come from
+    HA). The text is everything after the ``iText.`` prefix."""
+    for idx, (text, expected) in enumerate((("Hello", "Hello"), (".Hello", ".Hello"))):
+        eid = "iText." + text
+        grid_body = """\
+  cards:
+    - type: cardGrid
+      id: main_card
+      sleep_timeout: 0
+      entities:
+        - entity_id: {eid}
+""".format(eid=eid)
+        grid_src = generate_synthetic(tmp_path, grid_body, f"itext-grid-{idx}")
+        assert re.search(
+            r'std::make_shared<nspanel_lovelace::GridCardEntityItem>\("[0-9]+", '
+            r'nspanel_e\d+, "' + re.escape(expected) + r'"\)',
+            grid_src,
+        ), "grid iText tile must carry its text as display name"
+
+        entities_body = """\
+  cards:
+    - type: cardEntities
+      id: main_card
+      sleep_timeout: 0
+      entities:
+        - entity_id: {eid}
+""".format(eid=eid)
+        entities_src = generate_synthetic(tmp_path, entities_body, f"itext-entities-{idx}")
+        assert not re.search(
+            r'std::make_shared<nspanel_lovelace::EntitiesCardEntityItem>\("[0-9]+", '
+            r'nspanel_e\d+, "' + re.escape(expected) + r'"\)',
+            entities_src,
+        ), "entities iText tile must not duplicate its text as display name"
+
+    # cardMedia shares GridCardEntityItem but must not get the iText name.
+    media_body = """\
+  cards:
+    - type: cardMedia
+      id: main_card
+      sleep_timeout: 0
+      media_entity_id: media_player.lounge
+      entities:
+        - entity_id: iText.Hello
+"""
+    media_src = generate_synthetic(tmp_path, media_body, "itext-media")
+    assert re.search(
+        r'std::make_shared<nspanel_lovelace::GridCardEntityItem>\("[0-9]+", '
+        r'nspanel_e\d+\)',
+        media_src,
+    ), "media iText tile must keep the 2-arg constructor"
+
+
 def load_component():
     """Import the component module under test (once)."""
     if str(REPO_ROOT) not in sys.path:

@@ -14,6 +14,7 @@
 #include <climits>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace esphome::nspanel_lovelace;
@@ -262,24 +263,6 @@ static void test_translate_date_name_pair() {
   check(s == "Mo", "translate_date_name_pair: short-only format still works");
 }
 
-static void test_convert_python_arr_str() {
-  check(convert_python_arr_str("") == "", "convert_python_arr_str: empty input");
-  check(convert_python_arr_str("['a','b']") == "a,b",
-        "convert_python_arr_str: quoted list is flattened");
-  check(convert_python_arr_str("[1,2]") == "[1,2]",
-        "convert_python_arr_str: unquoted list has no matching quotes and is returned as-is");
-
-  // "[x]" has no closing quote pair: the old code called back() on an empty
-  // string here, which is undefined behaviour. It must return the input instead.
-  check(convert_python_arr_str("[x]") == "[x]",
-        "convert_python_arr_str: malformed input returns unchanged");
-
-  // Empty entries are skipped, matching the pre-existing "ignore empty entries"
-  // behaviour of this function.
-  check(convert_python_arr_str("['a','','b']") == "a,b",
-        "convert_python_arr_str: empty entries skipped");
-}
-
 static void test_redact_incoming_pin() {
   // The generic "TFT CMD IN" trace must not print an entered PIN. The alarm
   // numpad (arm_*/disarm) and the cardUnlock card both send the typed digits as
@@ -345,7 +328,6 @@ int main() {
   test_expand_unpadded_day();
   test_expand_unpadded_hour();
   test_translate_date_name_pair();
-  test_convert_python_arr_str();
   test_redact_incoming_pin();
 
   printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,

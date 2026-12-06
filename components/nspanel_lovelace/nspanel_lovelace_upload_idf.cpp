@@ -479,6 +479,7 @@ bool NSPanelLovelace::upload_end_(bool successful) {
     ESP_LOGW(TAG, "Nextion TFT upload failed");
     this->soft_reset_display();
   }
+
   return successful;
 }
 

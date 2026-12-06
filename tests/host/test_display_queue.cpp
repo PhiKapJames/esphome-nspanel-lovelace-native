@@ -2,6 +2,7 @@
 #define HOST_REAL_QUEUE
 #define HOST_REAL_PAGES
 #include "panel_fixture.h"
+#include "config.h"
 
 using namespace esphome;
 using namespace esphome::nspanel_lovelace;
@@ -2244,5 +2245,21 @@ int main() {
     check(p.tx == wire, "canceled light effect picker keeps Kelvin clear refresh on popupLight");
     host_millis = saved_millis;
   }
+
+  {
+    QueuePanel thermo;
+    auto climate = thermo.create_entity("climate.test");
+    climate->set_state("heat");
+    climate->set_attribute(ha_attr_type::preset_modes, "['a?b','c']");
+    thermo.create_page<ThermoCard>("p", climate);
+    thermo.set_marker();
+    for (int i = 0; i < 30; ++i) thermo.send_display_command("old" + std::to_string(i));
+    thermo.event("event,pageOpenDetail,popupThermo,climate.test");
+    std::string out;
+    for (const auto &pl : thermo.queued_payloads()) out += pl + "\n";
+    check(out.find("a_b") != std::string::npos && out.find("a?b") == std::string::npos,
+          "mode value containing '?' renders sanitized without extra slot");
+  }
+
   return failures ? 1 : 0;
 }
