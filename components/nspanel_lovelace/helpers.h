@@ -457,10 +457,15 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
   size_t first = value.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) return true; // empty/whitespace
   size_t last = value.find_last_not_of(" \t\r\n");
-  std::string trimmed = value.substr(first, last - first + 1);
-  if (trimmed.empty() || trimmed == "None" || trimmed == "none") return true;
-  if (trimmed.front() != '[' || trimmed.back() != ']') return false;
-  std::string inner = trimmed.substr(1, trimmed.size() - 2);
+  const size_t trimmed_len = last - first + 1;
+  auto trimmed_eq = [&](const char *lit, size_t len) -> bool {
+    return trimmed_len == len && value.compare(first, len, lit) == 0;
+  };
+  if (trimmed_len == 0 || trimmed_eq("None", 4) || trimmed_eq("none", 4)) return true;
+  if (value[first] != '[' || value[last] != ']') return false;
+  // Parse in place over value: no whole-input copies.
+  const size_t inner_begin = first + 1;
+  const size_t inner_end = last; // index of ']'
 
   auto valid_utf8 = [](const auto &s) -> bool {
     size_t p = 0;
@@ -473,22 +478,22 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
   };
 
   auto parse_quoted = [&](size_t &idx, StrT &result) -> bool {
-    if (idx >= inner.size() || (inner[idx] != '\'' && inner[idx] != '"')) return false;
-    char quote = inner[idx];
+    if (idx >= inner_end || (value[idx] != '\'' && value[idx] != '"')) return false;
+    char quote = value[idx];
     idx++;
     StrT decoded;
-    while (idx < inner.size() && inner[idx] != quote) {
-      char c = inner[idx];
+    while (idx < inner_end && value[idx] != quote) {
+      char c = value[idx];
       char bytes[4];
       size_t length = 1;
       if (c == '\\') {
         idx++;
-        if (idx >= inner.size()) return false;
-        char e = inner[idx];
+        if (idx >= inner_end) return false;
+        char e = value[idx];
         if (e == 'x' || e == 'u' || e == 'U') {
           size_t digits = (e == 'x') ? 2 : (e == 'u') ? 4 : 8;
           idx++;
-          if (!decode_ha_list_escape(inner, idx, digits, bytes, length)) return false;
+          if (!decode_ha_list_escape(value, idx, digits, bytes, length)) return false;
         } else {
           idx++;
           if (e == 'n') bytes[0] = '\n';
@@ -498,30 +503,30 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
           else return false;
         }
       } else {
-        size_t scalar_len = utf8_scalar_size(inner, idx);
-        if (scalar_len == 0) return false;
+        size_t scalar_len = utf8_scalar_size(value, idx);
+        if (scalar_len == 0 || idx + scalar_len > inner_end) return false;
         // Reject raw C0 control bytes (NUL, LF, CR, ...) inside quoted items,
         // except raw tab (0x09) which is allowed. Escaped sequences such as
         // \\n and \\t remain allowed via the escape path above.
         if (scalar_len == 1) {
-          unsigned char b = static_cast<unsigned char>(inner[idx]);
+          unsigned char b = static_cast<unsigned char>(value[idx]);
           if ((b < 0x20 && b != '\t') || (b >= 0x7F && b <= 0x9F)) return false;
         }
-        for (size_t k = 0; k < scalar_len; ++k) bytes[k] = inner[idx + k];
+        for (size_t k = 0; k < scalar_len; ++k) bytes[k] = value[idx + k];
         length = scalar_len;
         idx += scalar_len;
       }
       if (decoded.size() + length > max_item_bytes) {
         if (truncate) {
           // Skip the rest of this quoted item and drop it (truncate mode).
-          while (idx < inner.size() && inner[idx] != quote) {
-            if (inner[idx] == '\\') { idx++; if (idx < inner.size()) idx++; }
+          while (idx < inner_end && value[idx] != quote) {
+            if (value[idx] == '\\') { idx++; if (idx < inner_end) idx++; }
             else {
-              size_t sl = utf8_scalar_size(inner, idx);
-              idx += (sl == 0) ? 1 : sl;
+              size_t sl = utf8_scalar_size(value, idx);
+              idx += (sl == 0 || idx + sl > inner_end) ? 1 : sl;
             }
           }
-          if (idx >= inner.size()) return false;
+          if (idx >= inner_end) return false;
           idx++; // consume closing quote
           result.clear();
           return true;
@@ -530,7 +535,7 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
       }
       decoded.append(bytes, length);
     }
-    if (idx >= inner.size()) return false; // no closing quote
+    if (idx >= inner_end) return false; // no closing quote
     idx++; // consume closing quote
     if (!valid_utf8(decoded)) return false;
     result = std::move(decoded);
@@ -538,26 +543,26 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
   };
 
   OutVec result;
-  size_t i = 0;
+  size_t i = inner_begin;
   auto skipws = [&]() {
-    while (i < inner.size() && (inner[i] == ' ' || inner[i] == '\t' ||
-                                 inner[i] == '\r' || inner[i] == '\n'))
+    while (i < inner_end && (value[i] == ' ' || value[i] == '\t' ||
+                             value[i] == '\r' || value[i] == '\n'))
       ++i;
   };
 
   skipws();
-  if (i >= inner.size()) {
+  if (i >= inner_end) {
     out = std::move(result);
     return true;
   }
 
   size_t item_count = 0;
   bool expect_item = true;
-  while (i < inner.size()) {
+  while (i < inner_end) {
     skipws();
-    if (i >= inner.size()) break;
+    if (i >= inner_end) break;
     if (truncate && item_count >= max_items) break;
-    if (inner[i] == ',') {
+    if (value[i] == ',') {
       if (expect_item) return false; // leading or doubled comma
       ++i;
       expect_item = true;
@@ -566,59 +571,59 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
     if (!truncate && item_count >= max_items) return false;
 
     StrT item;
-    if (inner[i] == '<') {
-      size_t colon = inner.find(':', i);
-      if (colon == std::string::npos) return false;
+    if (value[i] == '<') {
+      size_t colon = value.find(':', i);
+      if (colon == std::string::npos || colon >= inner_end) return false;
       // No '>' or quote may appear before the colon.
       for (size_t k = i + 1; k < colon; ++k) {
-        if (inner[k] == '>' || inner[k] == '\'' || inner[k] == '"') return false;
+        if (value[k] == '>' || value[k] == '\'' || value[k] == '"') return false;
       }
-      std::string prefix = inner.substr(i + 1, colon - i - 1);
-      // trim
-      size_t pf = prefix.find_first_not_of(" \t\r\n");
-      size_t pl = prefix.find_last_not_of(" \t\r\n");
-      if (pf == std::string::npos) return false;
-      prefix = prefix.substr(pf, pl - pf + 1);
+      size_t pf = i + 1;
+      while (pf < colon && (value[pf] == ' ' || value[pf] == '\t' ||
+                            value[pf] == '\r' || value[pf] == '\n')) ++pf;
+      size_t pl = colon;
+      while (pl > pf && (value[pl - 1] == ' ' || value[pl - 1] == '\t' ||
+                         value[pl - 1] == '\r' || value[pl - 1] == '\n')) --pl;
+      if (pf >= pl) return false;
       // validate prefix shape: [A-Za-z_][A-Za-z0-9_.]*
-      if (prefix.empty() || !( (prefix[0] >= 'A' && prefix[0] <= 'Z') ||
-                                (prefix[0] >= 'a' && prefix[0] <= 'z') ||
-                                prefix[0] == '_' )) return false;
-      for (size_t k = 1; k < prefix.size(); ++k) {
-        char c = prefix[k];
-        if (!( (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-               (c >= '0' && c <= '9') || c == '_' || c == '.' )) return false;
+      char c0 = value[pf];
+      if (!((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z') || c0 == '_')) return false;
+      for (size_t k = pf + 1; k < pl; ++k) {
+        char c = value[k];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '.')) return false;
       }
       size_t i2 = colon + 1;
-      while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
-                                    inner[i2] == '\r' || inner[i2] == '\n'))
+      while (i2 < inner_end && (value[i2] == ' ' || value[i2] == '\t' ||
+                                value[i2] == '\r' || value[i2] == '\n'))
         ++i2;
-      if (i2 >= inner.size()) return false;
+      if (i2 >= inner_end) return false;
       StrT val;
       if (!parse_quoted(i2, val)) return false;
-      while (i2 < inner.size() && (inner[i2] == ' ' || inner[i2] == '\t' ||
-                                    inner[i2] == '\r' || inner[i2] == '\n'))
+      while (i2 < inner_end && (value[i2] == ' ' || value[i2] == '\t' ||
+                                value[i2] == '\r' || value[i2] == '\n'))
         ++i2;
-      if (i2 >= inner.size() || inner[i2] != '>') return false;
+      if (i2 >= inner_end || value[i2] != '>') return false;
       ++i2; // consume >
       i = i2;
       item = std::move(val);
-    } else if (inner[i] == '\'' || inner[i] == '"') {
+    } else if (value[i] == '\'' || value[i] == '"') {
       StrT val;
       if (!parse_quoted(i, val)) return false;
       item = std::move(val);
     } else {
       // bare None/none token -> decodes to empty, skipped below
-      if (inner.compare(i, 4, "None") == 0) {
+      if (inner_end - i >= 4 && value.compare(i, 4, "None") == 0) {
         size_t j = i + 4;
-        if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||
-            inner[j] == '\t' || inner[j] == '\r' || inner[j] == '\n') {
+        if (j >= inner_end || value[j] == ',' || value[j] == ' ' ||
+            value[j] == '\t' || value[j] == '\r' || value[j] == '\n') {
           i = j;
           item.clear();
         } else return false;
-      } else if (inner.compare(i, 4, "none") == 0) {
+      } else if (inner_end - i >= 4 && value.compare(i, 4, "none") == 0) {
         size_t j = i + 4;
-        if (j >= inner.size() || inner[j] == ',' || inner[j] == ' ' ||
-            inner[j] == '\t' || inner[j] == '\r' || inner[j] == '\n') {
+        if (j >= inner_end || value[j] == ',' || value[j] == ' ' ||
+            value[j] == '\t' || value[j] == '\r' || value[j] == '\n') {
           i = j;
           item.clear();
         } else return false;
@@ -627,7 +632,6 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
       }
     }
 
-    if (item.size() > max_item_bytes) return false;
     if (!item.empty()) {
       ++item_count;
       result.push_back(std::move(item));
@@ -636,8 +640,8 @@ inline bool parse_ha_list(const std::string &value, OutVec &out,
     expect_item = false;
 
     skipws();
-    if (i >= inner.size()) break;
-    if (inner[i] == ',') {
+    if (i >= inner_end) break;
+    if (value[i] == ',') {
       ++i;
       expect_item = true;
       continue;

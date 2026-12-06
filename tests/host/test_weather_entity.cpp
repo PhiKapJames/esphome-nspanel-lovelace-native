@@ -54,7 +54,7 @@ static void test_one_entity_one_subscription_set() {
   int state_calls = 0, attr_calls = 0;
   count_weather_subscriptions(server, state_calls, attr_calls);
   check(state_calls == 1, "exactly one state subscription for the weather source");
-  check(attr_calls == 7, "exactly seven attribute subscriptions for the weather source");
+  check(attr_calls == 2, "exactly two attribute subscriptions for the weather source (temperature, temperature_unit)");
   // Call log (not map-keyed) proves there are no duplicate subscription calls.
   int weather_calls = 0;
   std::vector<std::pair<std::string, std::string>> seen;
@@ -66,7 +66,7 @@ static void test_one_entity_one_subscription_set() {
     check(!dup, "no repeated subscription call for the weather source");
     seen.push_back(c);
   }
-  check(weather_calls == 8, "exactly eight recorded subscription calls for the weather source");
+  check(weather_calls == 3, "exactly three recorded subscription calls for the weather source (state + temperature + temperature_unit)");
   api::global_api_server = prev;
 }
 
@@ -137,16 +137,13 @@ static void test_scalar_attributes_readable() {
   panel.set_weather_entity_id("weather.lab");
   auto entity = panel.create_entity("weather.lab");
   panel.setup();
+  server.deliver("weather.lab", "temperature", "18.0");
+  server.deliver("weather.lab", "temperature_unit", "Â°C");
+  // Unsubscribed attrs are not delivered by the subscription path.
   server.deliver("weather.lab", "humidity", "45");
-  server.deliver("weather.lab", "pressure", "1013");
-  server.deliver("weather.lab", "wind_speed", "3.5");
-  server.deliver("weather.lab", "wind_bearing", "270");
-  server.deliver("weather.lab", "visibility", "10");
-  check(entity->get_attribute(ha_attr_type::humidity) == "45", "humidity readable");
-  check(entity->get_attribute(ha_attr_type::pressure) == "1013", "pressure readable");
-  check(entity->get_attribute(ha_attr_type::wind_speed) == "3.5", "wind_speed readable");
-  check(entity->get_attribute(ha_attr_type::wind_bearing) == "270", "wind_bearing readable");
-  check(entity->get_attribute(ha_attr_type::visibility) == "10", "visibility readable");
+  check(entity->get_attribute(ha_attr_type::temperature) == "18.0", "temperature readable");
+  check(entity->get_attribute(ha_attr_type::temperature_unit) == "Â°C", "temperature_unit readable");
+  check(entity->get_attribute(ha_attr_type::humidity).empty(), "unsubscribed humidity not delivered");
   api::global_api_server = prev;
 }
 
@@ -159,12 +156,12 @@ static void test_missing_attribute_clears() {
   panel.set_weather_entity_id("weather.lab");
   auto entity = panel.create_entity("weather.lab");
   panel.setup();
-  server.deliver("weather.lab", "humidity", "45");
-  check(entity->get_attribute(ha_attr_type::humidity) == "45", "humidity present");
-  server.deliver("weather.lab", "humidity", "");
-  check(entity->get_attribute(ha_attr_type::humidity) == "", "empty clears the attribute");
-  server.deliver("weather.lab", "pressure", "1013");
-  check(entity->get_attribute(ha_attr_type::humidity) == "", "other attr does not change humidity");
+  server.deliver("weather.lab", "temperature", "18.0");
+  check(entity->get_attribute(ha_attr_type::temperature) == "18.0", "temperature present");
+  server.deliver("weather.lab", "temperature", "");
+  check(entity->get_attribute(ha_attr_type::temperature).empty(), "empty clears the attribute");
+  server.deliver("weather.lab", "temperature_unit", "Â°C");
+  check(entity->get_attribute(ha_attr_type::temperature).empty(), "other attr does not change temperature");
   api::global_api_server = prev;
 }
 

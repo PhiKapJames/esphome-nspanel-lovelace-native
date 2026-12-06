@@ -457,9 +457,10 @@ std::string &ThermoCard::render(std::string &buffer) {
   if (hvac_modes_vec.empty()) {
     buffer.append(4 * 8, SEPARATOR);
   } else {
+    const size_t hvac_count = hvac_modes_vec.size() > 8 ? 8 : hvac_modes_vec.size();
     std::vector<std::string> hvac_modes;
-    hvac_modes.reserve(hvac_modes_vec.size());
-    for (const auto& m : hvac_modes_vec) hvac_modes.emplace_back(m.data(), m.size());
+    hvac_modes.reserve(hvac_count);
+    for (size_t i = 0; i < hvac_count; ++i) hvac_modes.emplace_back(hvac_modes_vec[i].data(), hvac_modes_vec[i].size());
 
     for (auto& mode : hvac_modes) {
       uint16_t active_colour = 64512U; //dark orange
@@ -481,9 +482,9 @@ std::string &ThermoCard::render(std::string &buffer) {
       buffer.append(1, SEPARATOR);
       buffer.append(mode);
     }
-    
+
     // todo: disperse icons evenly based on size of hvac_modes
-    buffer.append(4 * (8 - hvac_modes.size()), SEPARATOR);
+    buffer.append(4 * (8 - hvac_count), SEPARATOR);
   }
 
   buffer.append(1, SEPARATOR);

@@ -161,23 +161,28 @@ bool Entity::has_attribute(ha_attr_type attr) const {
 
 void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
   auto &slot = attributes_[static_cast<size_t>(attr)];
-  if (attr == ha_attr_type::effect_list) {
+  auto parse_list_attr = [&](psram_vector<psram_string> &target) {
     psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) { effects_ = std::move(parsed); slot.clear(); }
-    else { effects_.clear(); slot.clear(); ESP_LOGW("nspanel_lovelace", "effect_list parse failed; non-standard sender?"); }
-  }
+    if (parse_ha_list(value, parsed, 15, 256, true)) {
+      target = std::move(parsed);
+    } else {
+      target.clear();
+      ESP_LOGW("nspanel_lovelace", "List parse failed for %s on %s",
+               to_string(attr), this->entity_id_.c_str());
+    }
+    slot.clear();
+  };
+
   const bool selection_list =
       (attr == ha_attr_type::options && (is_type(entity_type::select) || is_type(entity_type::input_select))) ||
       (attr == ha_attr_type::source_list && is_type(entity_type::media_player));
   if (selection_list) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) selection_options_ = std::move(parsed);
-    else selection_options_.clear();
-    slot.clear();
+    parse_list_attr(selection_options_);
     if (value.empty() || value == "None" || value == "none" || this->enable_notifications_)
       this->notify_attribute_change(attr, slot);
     return;
   }
+
   if (value.empty() || value == "None" || value == "none") {
     slot.clear();
     if (attr == ha_attr_type::supported_color_modes) supported_color_modes_.clear();
@@ -203,40 +208,19 @@ void Entity::set_attribute(ha_attr_type attr, const std::string &value) {
     else
       slot.assign(std::to_string(kelvin).c_str());
   } else if (attr == ha_attr_type::supported_color_modes) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) supported_color_modes_ = std::move(parsed);
-    else supported_color_modes_.clear();
-    slot.clear();
+    parse_list_attr(supported_color_modes_);
   } else if (attr == ha_attr_type::preset_modes) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) preset_modes_ = std::move(parsed);
-    else preset_modes_.clear();
-    slot.clear();
+    parse_list_attr(preset_modes_);
   } else if (attr == ha_attr_type::swing_modes) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) swing_modes_ = std::move(parsed);
-    else swing_modes_.clear();
-    slot.clear();
+    parse_list_attr(swing_modes_);
   } else if (attr == ha_attr_type::fan_modes) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) fan_modes_ = std::move(parsed);
-    else fan_modes_.clear();
-    slot.clear();
+    parse_list_attr(fan_modes_);
   } else if (attr == ha_attr_type::hvac_modes) {
-    psram_vector<psram_string> parsed;
-    if (parse_ha_list(value, parsed, 15, 256, true)) hvac_modes_ = std::move(parsed);
-    else hvac_modes_.clear();
-    slot.clear();
+    parse_list_attr(hvac_modes_);
   } else if (attr == ha_attr_type::effect_list) {
-    slot.clear();
-  } else if (attr == ha_attr_type::source_list ||
-      attr == ha_attr_type::options) {
-    psram_vector<psram_string> parsed;
-    if (!parse_ha_list(value, parsed, 15, 256, true)) {
-      slot.clear();
-    } else {
-      slot.clear();
-    }
+    parse_list_attr(effects_);
+  } else if (attr == ha_attr_type::source_list || attr == ha_attr_type::options) {
+    slot.clear(); // non-selection list types: no dedicated storage
   } else {
     slot.assign(value.c_str(), value.size());
   }

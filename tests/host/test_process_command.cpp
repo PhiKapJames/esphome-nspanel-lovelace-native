@@ -1547,6 +1547,61 @@ static void test_fan_preset_sanitization_regression() {
         "fan preset value containing '?' renders sanitized");
 }
 
+static void test_weather_card_row_render() {
+  // Weather card row: condition icon + temperature in the value field.
+  {
+    auto weather = std::make_shared<Entity>("weather.lab", "weather");
+    weather->set_state("sunny");
+    weather->set_attribute(ha_attr_type::temperature, "21.5");
+    weather->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem item("w", weather);
+    const std::string expected = std::string("text~uuid.w~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
+    check(item.render() == expected, "weather card row renders condition icon plus temperature");
+
+    auto distinct = std::make_shared<Entity>("weather.distinct", "weather");
+    distinct->set_state("sunny");
+    distinct->set_attribute(ha_attr_type::temperature, "21.5");
+    distinct->set_attribute(ha_attr_type::temperature_unit, "K");
+    EntitiesCardEntityItem distinct_item("k", distinct);
+    const std::string expected_distinct = std::string("text~uuid.k~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5K";
+    check(distinct_item.render() == expected_distinct, "weather card row preserves a distinctive attribute unit");
+
+    Configuration::set_temperature_unit(temperature_unit_t::fahrenheit);
+    auto fallback = std::make_shared<Entity>("weather.fallback", "weather");
+    fallback->set_state("sunny");
+    fallback->set_attribute(ha_attr_type::temperature, "21.5");
+    EntitiesCardEntityItem fallback_item("f", fallback);
+    const std::string expected_fallback = std::string("text~uuid.f~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260F";
+    check(fallback_item.render() == expected_fallback, "weather card row falls back to the configured temperature unit");
+    Configuration::set_temperature_unit(temperature_unit_t::celcius);
+
+    auto missing = std::make_shared<Entity>("weather.missing", "weather");
+    missing->set_state("sunny");
+    EntitiesCardEntityItem missing_item("m", missing);
+    const std::string expected_missing = std::string("text~uuid.m~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
+    check(missing_item.render() == expected_missing, "weather card row with missing temperature renders icon only");
+
+    auto stale = std::make_shared<Entity>("weather.stale", "weather");
+    stale->set_state("sunny");
+    stale->set_attribute(ha_attr_type::temperature, "21.5");
+    stale->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem stale_item("s", stale);
+    const std::string expected_stale_before = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
+    check(stale_item.render() == expected_stale_before, "weather card row renders before an empty temperature delivery");
+    stale->set_attribute(ha_attr_type::temperature, "");
+    const std::string expected_stale_after = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
+    check(stale_item.render() == expected_stale_after, "weather card row clears a stale temperature after an empty delivery");
+
+    auto unknown = std::make_shared<Entity>("weather.unknown", "weather");
+    unknown->set_state("frob");
+    unknown->set_attribute(ha_attr_type::temperature, "18.0");
+    unknown->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
+    EntitiesCardEntityItem unknown_item("u", unknown);
+    const std::string expected_unknown = std::string("text~uuid.u~") + CHAR8_CAST(icon_t::alert_circle_outline) + "~63878~~18.0\302\260C";
+    check(unknown_item.render() == expected_unknown, "weather card row with unknown condition uses default icon");
+  }
+}
+
 static void test_hvac_modes_render_regression() {
   Panel panel;
   auto climate = panel.create_entity("climate.test");
@@ -1557,7 +1612,26 @@ static void test_hvac_modes_render_regression() {
   ThermoCard thermo("thermo", climate);
   std::string buffer;
   thermo.render(buffer);
-  check(buffer.find("cool") != std::string::npos, "hvac_modes render includes mode");
+  // exact mode field: ...~active~mode (mode is the field value)
+  check(buffer.find("~0~cool") != std::string::npos, "hvac_modes render includes inactive cool field");
+  check(buffer.find("~1~heat") != std::string::npos, "hvac_modes render includes active heat field");
+}
+
+static void test_hvac_modes_nine_clamped_regression() {
+  Panel panel;
+  auto climate = panel.create_entity("climate.test");
+  auto page = panel.create_page<EntitiesCard>("climate-page");
+  page->add_item(std::make_shared<EntitiesCardEntityItem>("climate", climate));
+  climate->set_state("heat");
+  climate->set_attribute(ha_attr_type::hvac_modes,
+      "['off','heat','cool','heat_cool','auto','dry','fan_only','eco','aux']");
+  ThermoCard thermo("thermo", climate);
+  std::string buffer;
+  thermo.render(buffer);
+  // 9 modes supplied: render first 8 only, no 9th, no size_t underflow/padding explosion.
+  check(buffer.find("~1~heat") != std::string::npos, "hvac_modes 9: active heat rendered");
+  check(buffer.find("~0~fan_only") != std::string::npos, "hvac_modes 9: 8th mode rendered");
+  check(buffer.find("aux") == std::string::npos, "hvac_modes 9: 9th mode not rendered");
 }
 
 
@@ -1616,6 +1690,7 @@ int main() {
   test_unlock_card_press();
   test_pin_trace_redacted_but_callback_raw();
   test_chart_card_render();
+  test_weather_card_row_render();
   test_redundant_updates();
   test_chart_refresh_scope();
   test_uuid();
@@ -1626,5 +1701,6 @@ int main() {
   test_mode_list_truncation_regression();
   test_fan_preset_sanitization_regression();
   test_hvac_modes_render_regression();
+  test_hvac_modes_nine_clamped_regression();
   return failures != 0;
 }

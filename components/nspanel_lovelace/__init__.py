@@ -266,6 +266,11 @@ def valid_entity_id(entity_type_allowlist: list[str] | None = None, *,
                     f'entity_id "{value}" must match the format "iText.[text to display]" and '
                     'not contain the character "~" (tilde)'
                 )
+            if any(ord(c) < 0x20 or ord(c) == 0x7f for c in value):
+                raise cv.Invalid(
+                    f'entity_id "{value}" must match the format "iText.[text to display]" and '
+                    'not contain control characters'
+                )
             return value
         if not ENTITY_ID_RE.match(value):
             raise cv.Invalid(

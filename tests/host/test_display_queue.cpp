@@ -2261,58 +2261,5 @@ int main() {
           "mode value containing '?' renders sanitized without extra slot");
   }
 
-  // Weather card row: condition icon + temperature in the value field.
-  {
-    auto weather = std::make_shared<Entity>("weather.lab", "weather");
-    weather->set_state("sunny");
-    weather->set_attribute(ha_attr_type::temperature, "21.5");
-    weather->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
-    EntitiesCardEntityItem item("w", weather);
-    const std::string expected = std::string("text~uuid.w~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
-    check(item.render() == expected, "weather card row renders condition icon plus temperature");
-
-    auto distinct = std::make_shared<Entity>("weather.distinct", "weather");
-    distinct->set_state("sunny");
-    distinct->set_attribute(ha_attr_type::temperature, "21.5");
-    distinct->set_attribute(ha_attr_type::temperature_unit, "K");
-    EntitiesCardEntityItem distinct_item("k", distinct);
-    const std::string expected_distinct = std::string("text~uuid.k~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5K";
-    check(distinct_item.render() == expected_distinct, "weather card row preserves a distinctive attribute unit");
-
-    Configuration::set_temperature_unit(temperature_unit_t::fahrenheit);
-    auto fallback = std::make_shared<Entity>("weather.fallback", "weather");
-    fallback->set_state("sunny");
-    fallback->set_attribute(ha_attr_type::temperature, "21.5");
-    EntitiesCardEntityItem fallback_item("f", fallback);
-    const std::string expected_fallback = std::string("text~uuid.f~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260F";
-    check(fallback_item.render() == expected_fallback, "weather card row falls back to the configured temperature unit");
-    Configuration::set_temperature_unit(temperature_unit_t::celcius);
-
-    auto missing = std::make_shared<Entity>("weather.missing", "weather");
-    missing->set_state("sunny");
-    EntitiesCardEntityItem missing_item("m", missing);
-    const std::string expected_missing = std::string("text~uuid.m~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
-    check(missing_item.render() == expected_missing, "weather card row with missing temperature renders icon only");
-
-    auto stale = std::make_shared<Entity>("weather.stale", "weather");
-    stale->set_state("sunny");
-    stale->set_attribute(ha_attr_type::temperature, "21.5");
-    stale->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
-    EntitiesCardEntityItem stale_item("s", stale);
-    const std::string expected_stale_before = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~21.5\302\260C";
-    check(stale_item.render() == expected_stale_before, "weather card row renders before an empty temperature delivery");
-    stale->set_attribute(ha_attr_type::temperature, "");
-    const std::string expected_stale_after = std::string("text~uuid.s~") + CHAR8_CAST(icon_t::weather_sunny) + "~65504~~";
-    check(stale_item.render() == expected_stale_after, "weather card row clears a stale temperature after an empty delivery");
-
-    auto unknown = std::make_shared<Entity>("weather.unknown", "weather");
-    unknown->set_state("frob");
-    unknown->set_attribute(ha_attr_type::temperature, "18.0");
-    unknown->set_attribute(ha_attr_type::temperature_unit, "\302\260C");
-    EntitiesCardEntityItem unknown_item("u", unknown);
-    const std::string expected_unknown = std::string("text~uuid.u~") + CHAR8_CAST(icon_t::alert_circle_outline) + "~63878~~18.0\302\260C";
-    check(unknown_item.render() == expected_unknown, "weather card row with unknown condition uses default icon");
-
-  }
   return failures ? 1 : 0;
 }

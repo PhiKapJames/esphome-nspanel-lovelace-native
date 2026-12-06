@@ -392,6 +392,9 @@ def test_entity_id_pseudo_entities_generic_tile() -> None:
         tile("iTextXabc")  # 'iText.' requires the literal dot
     with pytest.raises(nsl.cv.Invalid):
         tile("delete.something")  # 'delete' is an exact sentinel
+    for bad in ("iText.Bad\nLabel", "iText.Bad\x01Label", "iText.Bad\x7fLabel", "iText.Bad\rLabel"):
+        with pytest.raises(nsl.cv.Invalid):
+            tile(bad)
 
 
 def _weather_body(entity_id: str, extra: str = "") -> str:

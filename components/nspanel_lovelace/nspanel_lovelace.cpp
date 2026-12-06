@@ -281,21 +281,8 @@ void NSPanelLovelace::setup() {
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_,
           entity_id, to_string(ha_attr_type::temperature_unit));
-      this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_,
-          entity_id, to_string(ha_attr_type::humidity));
-      this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_,
-          entity_id, to_string(ha_attr_type::pressure));
-      this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_,
-          entity_id, to_string(ha_attr_type::wind_speed));
-      this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_,
-          entity_id, to_string(ha_attr_type::wind_bearing));
-      this->subscribe_homeassistant_state_attr(
-          &NSPanelLovelace::on_entity_attribute_update_,
-          entity_id, to_string(ha_attr_type::visibility));
+      // Other weather attrs (humidity/pressure/wind_speed/wind_bearing/visibility)
+      // remain in storage but are not subscribed until rendered.
     }
     else if (entity->is_type(entity_type::fan)) {
       add_state_subscription = true;
@@ -1525,9 +1512,9 @@ void NSPanelLovelace::render_input_select_detail_update_(StatefulPageItem *item,
     // ha_type~
     .append(item->get_type()).append(1, SEPARATOR)
     // state~
-    .append(state).append(1, SEPARATOR)
+    .append(state.data(), state.size()).append(1, SEPARATOR)
     // options~
-    .append(options).append(1, SEPARATOR);
+    .append(options.data(), options.size()).append(1, SEPARATOR);
 }
 
 // entityUpdateDetail~{entity_id}~~{icon_color}~{switch_val}~{speed}~{speed_max}~{speed_translation}~{preset_mode}~{preset_modes}
@@ -1586,7 +1573,7 @@ void NSPanelLovelace::render_fan_detail_update_(StatefulPageItem *item) {
     // preset_mode~
     .append(preset_mode).append(1, SEPARATOR)
     // preset_modes
-    .append(preset_modes);
+    .append(preset_modes.data(), preset_modes.size());
 }
 
 void NSPanelLovelace::dump_config() {
