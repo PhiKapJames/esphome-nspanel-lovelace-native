@@ -121,6 +121,9 @@ void NSPanelLovelace::setup() {
       this->subscribe_homeassistant_state_attr(
         &NSPanelLovelace::on_entity_attribute_update_,
         entity_id, to_string(ha_attr_type::color_temp_kelvin));
+      this->subscribe_homeassistant_state_attr(
+        &NSPanelLovelace::on_entity_attribute_update_,
+        entity_id, to_string(ha_attr_type::rgb_color));
       // need to subscribe to brightness to know if brightness is supported
       this->subscribe_homeassistant_state_attr(
           &NSPanelLovelace::on_entity_attribute_update_,
@@ -1220,7 +1223,7 @@ void NSPanelLovelace::render_cover_detail_update_(StatefulPageItem *item) {
       ? std::to_string(tilt_position).append("%") : generic_type::disable);
 }
 
-// entityUpdateDetail~{entity_id}~~{icon_color}~{switch_val}~{brightness}~{color_temp}~{color}~{color_translation}~{color_temp_translation}~{brightness_translation}~{effect_supported}
+// entityUpdateDetail~{entity_id}~~{icon_color}~{switch_val}~{brightness}~{color_temp}~{color}~{color_translation}~{color_temp_translation}~{brightness_translation}~{effect_supported}~{dot}~{white}
 void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
   if (item == nullptr) return;
 
@@ -1252,6 +1255,14 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
     color_temp = generic_type::disable;
   }
 
+  const bool supports_white = contains_value(supported_modes, ha_attr_color_mode::color_temp) ||
+      contains_value(supported_modes, ha_attr_color_mode::hs) ||
+      contains_value(supported_modes, ha_attr_color_mode::xy) ||
+      contains_value(supported_modes, ha_attr_color_mode::rgb) ||
+      contains_value(supported_modes, ha_attr_color_mode::rgbw) ||
+      contains_value(supported_modes, ha_attr_color_mode::rgbww);
+  const std::string dot = light_dot_field(entity->get_attribute(ha_attr_type::rgb_color));
+
   this->command_buffer_
     // entityUpdateDetail~
     .assign("entityUpdateDetail").append(1, SEPARATOR)
@@ -1273,9 +1284,13 @@ void NSPanelLovelace::render_light_detail_update_(StatefulPageItem *item) {
     .append(get_translation(translation_item::color_temp)).append(1, SEPARATOR)
     // brightness_translation~
     .append(get_translation(translation_item::brightness)).append(1, SEPARATOR)
-    // effect_supported ('enable' or 'disable')
+    // effect_supported~ ('enable' or 'disable')
     .append(!entity->get_effects().empty() ?
-      generic_type::enable : generic_type::disable);
+      generic_type::enable : generic_type::disable).append(1, SEPARATOR)
+    // dot~ ('disable' or 'x,y,color565')
+    .append(dot).append(1, SEPARATOR)
+    // white ('enable' or 'disable')
+    .append(supports_white ? generic_type::enable : generic_type::disable);
 }
 
 // entityUpdateDetail~{entity_id}~~{icon_color}~{entity_id}~{min_remaining}~{sec_remaining}~{editable}~{action1}~{action2}~{action3}~{label1}~{label2}~{label3}
@@ -2547,6 +2562,61 @@ void NSPanelLovelace::process_button_press_(
       {{
         {to_string(ha_attr_type::rgb_color), rgb_str}
       }});
+  } else if (button_type == button_type::white) {
+    if (entity_type != entity_type::light) return;
+    if (!value.empty()) return;
+    auto entity = this->get_entity_(entity_id);
+    if (entity == nullptr) return;
+    const auto &supported_modes = entity->get_supported_color_modes();
+    if (!dispatch_now()) return;
+
+    if (contains_value(supported_modes, ha_attr_color_mode::color_temp)) {
+      int min_kelvin = 0, max_kelvin = 0;
+      int kelvin = 0;
+      if (color_temp_kelvin_bounds(entity->get_attribute(ha_attr_type::min_color_temp_kelvin),
+                                   entity->get_attribute(ha_attr_type::max_color_temp_kelvin),
+                                   min_kelvin, max_kelvin)) {
+        int current_kelvin = 0;
+        if (str_to_int(entity->get_attribute(ha_attr_type::color_temp_kelvin), current_kelvin) &&
+            current_kelvin >= min_kelvin && current_kelvin <= max_kelvin) {
+          kelvin = current_kelvin;
+        } else {
+          kelvin = min_kelvin + ((max_kelvin - min_kelvin) / 2);
+        }
+      } else {
+        kelvin = 0;
+        (void)str_to_int(entity->get_attribute(ha_attr_type::color_temp_kelvin), kelvin);
+        if (kelvin <= 0) kelvin = 4000;
+      }
+      this->call_ha_service_(
+        entity_type,
+        ha_action_type::turn_on,
+        {{
+          {to_string(ha_attr_type::entity_id), entity_id},
+          {to_string(ha_attr_type::color_temp_kelvin), std::to_string(kelvin)}
+        }});
+    } else if (contains_value(supported_modes, ha_attr_color_mode::hs) ||
+               contains_value(supported_modes, ha_attr_color_mode::xy) ||
+               contains_value(supported_modes, ha_attr_color_mode::rgb) ||
+               contains_value(supported_modes, ha_attr_color_mode::rgbw) ||
+               contains_value(supported_modes, ha_attr_color_mode::rgbww)) {
+      this->call_ha_service_(
+        entity_type,
+        ha_action_type::turn_on,
+        {{
+          {to_string(ha_attr_type::entity_id), entity_id}
+        }},
+        {{
+          {to_string(ha_attr_type::rgb_color), std::string("[255,255,255]")}
+        }});
+    } else {
+      this->call_ha_service_(
+        entity_type,
+        ha_action_type::turn_on,
+        {{
+          {to_string(ha_attr_type::entity_id), entity_id}
+        }});
+    }
   }
   // thermo/climate card
   else if (button_type == button_type::tempUpd) {

@@ -84,7 +84,7 @@ int main() {
     std::vector<uint8_t> wire;
     for (int i = 0; i < count; ++i) { auto f = Panel::encode("rawfill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
     if (mode != 2) { auto f = Panel::encode(raw); wire.insert(wire.end(), f.begin(), f.end()); }
-    if (mode == 1 || mode == 2) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (mode == 1 || mode == 2) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable~disable~enable"); wire.insert(wire.end(), f.begin(), f.end()); }
     check(p.tx == wire && p.queued() == 0, mode == 0 ? "raw page transition after eviction sends exact wire without stale detail" : mode == 3 ? "raw page transition retires queued light detail" : mode == 1 ? "raw detail preserves retried light detail exact wire" : "rejected raw page transition preserves retried light detail exact wire");
     host_millis = saved_millis;
   }
@@ -118,7 +118,7 @@ int main() {
     std::vector<uint8_t> wire;
     for (int i = 0; i < count; ++i) { auto f = Panel::encode("debounce" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
     if (mode != 2) { auto f = Panel::encode(raw); wire.insert(wire.end(), f.begin(), f.end()); }
-    if (mode != 0) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), f.begin(), f.end()); }
+    if (mode != 0) { auto f = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable~disable~enable"); wire.insert(wire.end(), f.begin(), f.end()); }
     check(bounded && p.tx == wire && p.queued() == 0, mode == 0 ? "raw page suppresses debounced old-card exact wire" : mode == 1 ? "raw detail preserves debounced popup exact wire" : "rejected raw page preserves debounced popup exact wire");
     host_millis = saved_millis;
   }
@@ -151,7 +151,7 @@ int main() {
     p.create_page<EntitiesCard>("p")->add_item(std::make_shared<EntitiesCardEntityItem>("lamp", light));
     p.event("event,pageOpenDetail,popupLight,uuid.lamp");
     while (p.queued()) p.drain_one();
-    check(p.tx == [&]() { auto wire = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable"); auto timeout = Panel::encode("timeout~10"); wire.insert(wire.end(), timeout.begin(), timeout.end()); return wire; }(), "initial Kelvin popup submits valid slider exact wire");
+    check(p.tx == [&]() { auto wire = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable~disable~enable"); auto timeout = Panel::encode("timeout~10"); wire.insert(wire.end(), timeout.begin(), timeout.end()); return wire; }(), "initial Kelvin popup submits valid slider exact wire");
     p.tx.clear();
     for (int i = 0; i < (evict ? 31 : 32); ++i) p.send_display_command("fill" + std::to_string(i));
     p.on_entity_attribute_update_("light.kelvin", "color_temp_kelvin", "invalid");
@@ -163,7 +163,7 @@ int main() {
     std::vector<uint8_t> wire;
     for (int i = 0; i < (evict ? 31 : 32); ++i) { auto f = Panel::encode("fill" + std::to_string(i)); wire.insert(wire.end(), f.begin(), f.end()); }
     if (evict) { auto f = Panel::encode("required"); wire.insert(wire.end(), f.begin(), f.end()); }
-    auto corrected = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable");
+    auto corrected = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~disable~disable~color~color_temp~brightness~disable~disable~enable");
     wire.insert(wire.end(), corrected.begin(), corrected.end());
     check(p.tx == wire, evict ? "same Kelvin callback repairs evicted refresh exact wire" : "same Kelvin callback repairs rejected refresh exact wire");
     host_millis = saved_millis;
@@ -188,7 +188,7 @@ int main() {
     light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
     while (p.queued()) p.drain_one();
     auto wire = Panel::encode("ahead");
-    auto latest = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable");
+    auto latest = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable~disable~enable");
     wire.insert(wire.end(), latest.begin(), latest.end());
     check(p.tx == wire, "queued light refresh submits latest value");
     host_millis = saved_millis;
@@ -215,7 +215,7 @@ int main() {
     p.event("event,pageOpenDetail,popupLight,uuid.lamp");
     while (p.queued()) p.drain_one();
     auto wire = Panel::encode("ahead");
-    auto opening = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable"); wire.insert(wire.end(), opening.begin(), opening.end());
+    auto opening = Panel::encode("entityUpdateDetail~uuid.lamp~~64909~1~disable~78~disable~color~color_temp~brightness~disable~disable~enable"); wire.insert(wire.end(), opening.begin(), opening.end());
     auto timeout = Panel::encode("timeout~10"); wire.insert(wire.end(), timeout.begin(), timeout.end());
     check(p.tx == wire, "same popup reopen supersedes older queued light refresh");
     host_millis = saved_millis;

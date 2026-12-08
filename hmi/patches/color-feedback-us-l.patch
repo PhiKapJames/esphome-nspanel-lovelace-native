@@ -1,0 +1,230 @@
+--- a/pages/popupLight.page.toml
++++ b/pages/popupLight.page.toml
+@@ -274,3 +274,42 @@
+ bco2 = "#393c39"
+ pco = "#ffffff"
+ txt = ""
++
++[[component]]
++name = "bWhite"
++type = "button"
++x = 93
++y = 125
++w = 70
++h = 40
++style = 0
++font = "NotoSans-Regular"
++bco = "#ffffff"
++bco2 = "#b0b0b0"
++pco = "#000000"
++txt = "White"
++
++[[component]]
++name = "dotx"
++type = "variable"
++val = 0
++
++[[component]]
++name = "doty"
++type = "variable"
++val = 0
++
++[[component]]
++name = "dotc"
++type = "variable"
++val = 0
++
++[[component]]
++name = "dotvalid"
++type = "variable"
++val = 0
++
++[[component]]
++name = "whitevalid"
++type = "variable"
++val = 0
+--- a/pages/popupLight.nx
++++ b/pages/popupLight.nx
+@@ -36,6 +36,7 @@
+   vis hTempSlider,0
+   //disable color wheel components by default
+   vis bColor,0
++  vis bWhite,0
+   vis t0,0
+   vis pColorWheel,0
+   //vis t0,0
+@@ -330,6 +331,54 @@
+                 {
+                   vis bEffect,0
+                 }
++                // field 12: dot position/color
++                tId.txt="disable"
++                spstr strCommand.txt,tId.txt,"~",12
++                if(tId.txt=="disable"||tId.txt=="")
++                {
++                  //erase a previously drawn dot before clearing the state
++                  if(dotvalid.val==1&&mode.val==0)
++                  {
++                    vis pColorWheel,0
++                    vis pColorWheel,1
++                  }
++                  dotvalid.val=0
++                }else
++                {
++                  spstr tId.txt,tTmp.txt,",",0
++                  covx tTmp.txt,dotx.val,0,0
++                  spstr tId.txt,tTmp.txt,",",1
++                  covx tTmp.txt,doty.val,0,0
++                  spstr tId.txt,tTmp.txt,",",2
++                  covx tTmp.txt,dotc.val,0,0
++                  dotvalid.val=1
++                }
++                // field 13: white support
++                tTmp.txt="disable"
++                spstr strCommand.txt,tTmp.txt,"~",13
++                if(tTmp.txt=="enable")
++                {
++                  whitevalid.val=1
++                  if(mode.val==0)
++                  {
++                    vis bWhite,1
++                  }
++                }else
++                {
++                  whitevalid.val=0
++                  vis bWhite,0
++                }
++                // redraw dot when wheel visible
++                if(dotvalid.val==1&&mode.val==0)
++                {
++                  vis pColorWheel,0
++                  vis pColorWheel,1
++                  sys0=dotx.val*pColorWheel.w/100+pColorWheel.x
++                  sys1=doty.val*pColorWheel.h/100+pColorWheel.y
++                  cirs sys0,sys1,9,0
++                  cirs sys0,sys1,8,65535
++                  cirs sys0,sys1,6,dotc.val
++                }
+               }
+               if(tInstruction.txt=="time")
+               {
+@@ -497,6 +546,25 @@
+     mode.val=0
+     //enable color wheel
+     vis pColorWheel,1
++    //redraw stored dot
++    if(dotvalid.val==1)
++    {
++      vis pColorWheel,0
++      vis pColorWheel,1
++      sys0=dotx.val*pColorWheel.w/100+pColorWheel.x
++      sys1=doty.val*pColorWheel.h/100+pColorWheel.y
++      cirs sys0,sys1,9,0
++      cirs sys0,sys1,8,65535
++      cirs sys0,sys1,6,dotc.val
++    }
++    //restore bWhite
++    if(whitevalid.val==1)
++    {
++      vis bWhite,1
++    }else
++    {
++      vis bWhite,0
++    }
+     //disable color temp
+     vis t4,0
+     vis t3,0
+@@ -506,6 +574,8 @@
+     mode.val=1
+     //disable color wheel
+     vis pColorWheel,0
++    //hide bWhite (wheel repaints over dot)
++    vis bWhite,0
+     if(mode_temp.val==1)
+     {
+       //enable color temp
+@@ -515,6 +585,20 @@
+     }
+   }
+ 
++on bWhite.down:
++  tSend.txt="event,buttonPress2,"+entn.txt+",white"
++  //send calc crc
++  btlen tSend.txt,sys0
++  crcrest 1,0xffff // reset CRC
++  crcputh 55 bb
++  crcputs sys0,2
++  crcputs tSend.txt,0
++  //send cmd
++  printh 55 bb
++  prints sys0,2
++  prints tSend.txt,0
++  prints crcval,2
++
+ on tmCooldown.timer:
+   tmCooldown.en=0
+ 
+--- a/pages/screensaver.nx
++++ b/pages/screensaver.nx
+@@ -13,6 +13,9 @@
+   if(tAMPM.txt=="")
+   {
+     vis tAMPM,0
++  }else
++  {
++    vis tAMPM,1
+   }
+   tDate.txt=pageIcons.vaDate.txt
+   dim=dimValue
+@@ -53,8 +56,8 @@
+ on tc0.up:
+   tm0.en=0
+   if(tch0==0)
+-  // When this is zero we can interpret that as the real end of the drag event
+   {
++  // When this is zero we can interpret that as the real end of the drag event
+     xcR.val=xc1.val-xc2.val
+     ycR.val=yc1.val-yc2.val
+     // new method
+@@ -191,6 +194,9 @@
+                 if(tAMPM.txt=="")
+                 {
+                   vis tAMPM,0
++                }else
++                {
++                  vis tAMPM,1
+                 }
+                 spstr strCommand.txt,tTimeAdd.txt,"~",2
+                 ref tIcon1
+--- a/pages/screensaver2.nx
++++ b/pages/screensaver2.nx
+@@ -13,6 +13,9 @@
+   if(tAMPM.txt=="")
+   {
+     vis tAMPM,0
++  }else
++  {
++    vis tAMPM,1
+   }
+   tDate.txt=pageIcons.vaDate.txt
+   dim=dimValue
+@@ -53,8 +56,8 @@
+ on tc0.up:
+   tm0.en=0
+   if(tch0==0)
+-  // When this is zero we can interpret that as the real end of the drag event
+   {
++  // When this is zero we can interpret that as the real end of the drag event
+     xcR.val=xc1.val-xc2.val
+     ycR.val=yc1.val-yc2.val
+     // new method
+@@ -190,6 +193,9 @@
+                 if(tAMPM.txt=="")
+                 {
+                   vis tAMPM,0
++                }else
++                {
++                  vis tAMPM,1
+                 }
+                 spstr strCommand.txt,tTimeAdd.txt,"~",2
+                 ref tIcon1
