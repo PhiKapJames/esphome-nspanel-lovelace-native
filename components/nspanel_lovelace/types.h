@@ -272,6 +272,7 @@ struct button_type {
   static constexpr const char* brightnessSlider = "brightnessSlider";
   static constexpr const char* colorTempSlider = "colorTempSlider";
   static constexpr const char* colorWheel = "colorWheel";
+  static constexpr const char* white = "white";
   static constexpr const char* modeLight = "mode-light";
 
   // climate page
@@ -691,6 +692,7 @@ struct ha_attr_color_mode {
   static constexpr const char* rgb = "rgb";
   static constexpr const char* rgbw = "rgbw";
   static constexpr const char* rgbww = "rgbww";
+  static constexpr const char* white = "white";
 };
 
 struct ha_attr_media_content_type {

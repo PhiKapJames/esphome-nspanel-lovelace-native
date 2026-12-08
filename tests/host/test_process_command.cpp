@@ -1635,6 +1635,107 @@ static void test_hvac_modes_nine_clamped_regression() {
 }
 
 
+static void test_light_color_dot_and_white() {
+  struct LightPanel : Panel {
+    using NSPanelLovelace::render_light_detail_update_;
+  };
+
+  LightPanel panel;
+  auto light = panel.create_entity("light.test");
+  auto page = panel.create_page<EntitiesCard>("light-page");
+  auto item = std::make_shared<EntitiesCardEntityItem>("light", light);
+  page->add_item(item);
+
+  const auto render_fields = [&](void) {
+    panel.render_light_detail_update_(item.get());
+    std::vector<std::string> fields;
+    std::string &buf = panel.command_buffer_;
+    size_t start = 0;
+    for (size_t i = 0; i <= buf.size(); ++i) {
+      if (i == buf.size() || buf[i] == '~') {
+        fields.emplace_back(buf.substr(start, i - start));
+        start = i + 1;
+      }
+    }
+    return fields;
+  };
+
+  light->set_state("on");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['rgb']");
+  light->set_attribute(ha_attr_type::color_mode, "rgb");
+  light->set_attribute(ha_attr_type::rgb_color, "[255, 0, 0]");
+  auto fields = render_fields();
+  check(fields.size() == 14, "light detail has dot and white fields");
+  check(fields.size() > 12 && fields[12] == "100,50,63488", "red rgb maps to dot field");
+
+  light->set_attribute(ha_attr_type::rgb_color, "255,255,255");
+  fields = render_fields();
+  check(fields.size() > 12 && fields[12] == "50,50,65535", "white rgb maps to center dot field");
+
+  light->set_attribute(ha_attr_type::rgb_color, "bogus");
+  fields = render_fields();
+  check(fields.size() > 12 && fields[12] == "disable", "invalid rgb maps to disabled dot field");
+
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  fields = render_fields();
+  check(fields.size() > 13 && fields[13] == "enable", "color_temp light exposes white button");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['rgb']");
+  fields = render_fields();
+  check(fields.size() > 13 && fields[13] == "enable", "rgb light exposes white button");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['white']");
+  fields = render_fields();
+  check(fields.size() > 13 && fields[13] == "disable", "white-only light hides white button");
+  light->set_attribute(ha_attr_type::supported_color_modes, "['onoff']");
+  fields = render_fields();
+  check(fields.size() > 13 && fields[13] == "disable", "onoff-only light hides white button");
+
+  calls.clear();
+  light->set_attribute(ha_attr_type::supported_color_modes, "['color_temp']");
+  light->set_attribute(ha_attr_type::min_color_temp_kelvin, "2000");
+  light->set_attribute(ha_attr_type::max_color_temp_kelvin, "6500");
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "3000");
+  panel.frame("event,buttonPress2,light.test,white");
+  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "3000"}},
+        "white button uses current kelvin when in range");
+
+  calls.clear();
+  light->set_attribute(ha_attr_type::color_temp_kelvin, "9999");
+  panel.frame("event,buttonPress2,light.test,white");
+  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}, {"color_temp_kelvin", "4250"}},
+        "white button uses kelvin midpoint when current is out of range");
+
+  calls.clear();
+  light->set_attribute(ha_attr_type::supported_color_modes, "['rgb']");
+  panel.frame("event,buttonPress2,light.test,white");
+  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}} &&
+        calls[0].data_template == Data{{"rgb_color", "[255,255,255]"}},
+        "white button uses rgb white fallback for color lights");
+
+  calls.clear();
+  light->set_attribute(ha_attr_type::supported_color_modes, "['onoff']");
+  panel.frame("event,buttonPress2,light.test,white");
+  check(calls.size() == 1 && calls[0].action == "light.turn_on" &&
+        calls[0].data == Data{{"entity_id", "light.test"}} && calls[0].data_template.empty(),
+        "white button falls back to plain turn_on");
+
+  calls.clear();
+  light->set_attribute(ha_attr_type::supported_color_modes, "['rgb']");
+  panel.frame("event,buttonPress2,light.test,white,bogus");
+  check(calls.empty(), "malformed white button value rejected");
+
+  uint8_t r = 0, g = 0, b = 0;
+  check(parse_rgb_color(std::string("[255, 0, 0]"), r, g, b) && r == 255 && g == 0 && b == 0, "parse_rgb_color accepts bracketed rgb");
+  check(parse_rgb_color(std::string("255,0,0"), r, g, b) && r == 255 && g == 0 && b == 0, "parse_rgb_color accepts bare rgb");
+  check(!parse_rgb_color(std::string("256,0,0"), r, g, b), "parse_rgb_color rejects out of range");
+  check(!parse_rgb_color(std::string("-1,0,0"), r, g, b), "parse_rgb_color rejects negative");
+  check(!parse_rgb_color(std::string("1,2"), r, g, b), "parse_rgb_color rejects short");
+  check(!parse_rgb_color(std::string("1,2,3,4"), r, g, b), "parse_rgb_color rejects long");
+  check(!parse_rgb_color(std::string("1,2,3foo"), r, g, b), "parse_rgb_color rejects trailing junk");
+}
+
 static void test_supported_color_modes_enum_positive_regression() {
   Panel panel;
   auto light = panel.create_entity("light.test");
@@ -1695,6 +1796,7 @@ int main() {
   test_chart_refresh_scope();
   test_uuid();
   test_effect_list_slot_agreement_regression();
+  test_light_color_dot_and_white();
   test_supported_color_modes_enum_positive_regression();
   test_supported_color_modes_enum_regression();
   test_mode_list_comma_regression();

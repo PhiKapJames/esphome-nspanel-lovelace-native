@@ -197,6 +197,83 @@ inline std::vector<uint8_t> xy_to_rgb(double x, double y, float wh) {
       1);
 }
 
+template<typename StringT = std::string>
+inline bool parse_rgb_color(const StringT &value, uint8_t &red, uint8_t &green, uint8_t &blue) {
+  std::string s;
+  s.reserve(value.size());
+  for (size_t i = 0; i < value.size(); ++i) {
+    const char c = value[i];
+    if (c != ' ' && c != '\t' && c != '\r' && c != '\n') s.push_back(c);
+  }
+  if (s.size() >= 2 && s.front() == '[' && s.back() == ']') {
+    s = s.substr(1, s.size() - 2);
+  }
+  if (s.empty()) return false;
+
+  std::array<std::string, 3> parts;
+  size_t start = 0;
+  for (size_t i = 0; i < 3; ++i) {
+    const size_t end = s.find(',', start);
+    if ((end == std::string::npos) != (i == 2)) return false;
+    const size_t count = (end == std::string::npos) ? (s.size() - start) : (end - start);
+    if (count == 0) return false;
+    parts[i].assign(s.data() + start, count);
+    if (end != std::string::npos) start = end + 1;
+  }
+
+  const auto parse_u8 = [](const std::string &part, uint8_t &out) -> bool {
+    char *end = nullptr;
+    errno = 0;
+    const long val = strtol(part.c_str(), &end, 10);
+    if (errno == ERANGE || end == part.c_str() || end != part.c_str() + part.size()) return false;
+    if (val < 0 || val > 255) return false;
+    out = static_cast<uint8_t>(val);
+    return true;
+  };
+
+  return parse_u8(parts[0], red) && parse_u8(parts[1], green) && parse_u8(parts[2], blue);
+}
+
+inline void rgb_to_hsv(uint8_t red, uint8_t green, uint8_t blue, double &h, double &s, double &v) {
+  const double r = red / 255.0;
+  const double g = green / 255.0;
+  const double b = blue / 255.0;
+  const double max_v = std::max(r, std::max(g, b));
+  const double min_v = std::min(r, std::min(g, b));
+  const double delta = max_v - min_v;
+  v = max_v;
+  s = max_v <= 0.0 ? 0.0 : (delta / max_v);
+  if (delta <= 0.0) {
+    h = 0.0;
+    return;
+  }
+  double hue = 0.0;
+  if (max_v == r) hue = (g - b) / delta + (g < b ? 6.0 : 0.0);
+  else if (max_v == g) hue = (b - r) / delta + 2.0;
+  else hue = (r - g) / delta + 4.0;
+  h = hue / 6.0; // [0, 1)
+}
+
+template<typename StringT = std::string>
+inline std::string light_dot_field(const StringT &rgb_color_attr) {
+  uint8_t red = 0, green = 0, blue = 0;
+  if (!parse_rgb_color(rgb_color_attr, red, green, blue)) return "disable";
+  double h = 0.0, s = 0.0, v = 0.0;
+  rgb_to_hsv(red, green, blue, h, s, v);
+  int x = 50;
+  int y = 50;
+  if (s > 0.0) {
+    const double angle = h * 2.0 * M_PI;
+    x = static_cast<int>(std::lround(50.0 + 50.0 * s * std::cos(angle)));
+    y = static_cast<int>(std::lround(50.0 - 50.0 * s * std::sin(angle)));
+  }
+  if (x < 0) x = 0;
+  if (x > 100) x = 100;
+  if (y < 0) y = 0;
+  if (y > 100) y = 100;
+  return std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(rgb_dec565(red, green, blue));
+}
+
 inline double scale_value(double val, std::array<double, 2> scale_from, std::array<double, 2> scale_to) {
   return
       ((val - scale_from[0]) / (scale_from[1] - scale_from[0])) * 
