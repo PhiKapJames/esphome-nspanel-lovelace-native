@@ -1,11 +1,12 @@
-# HMI color-wheel feedback (US-L)
+# HMI color-wheel feedback (US-L and US-P)
 
 The visible light popup lives in the Nextion HMI firmware, not in this ESPHome
-component. This folder carries the HMI half of the color-wheel dot and the
-`White` button.
+component. This folder carries the HMI half of the color-wheel dot, the
+`White` button, and the screensaver AM/PM fix.
 
-Base: upstream `joBr99/nspanel-lovelace-ui` v4.3.3, US landscape
-(`HMI/US/landscape/nspanel_US_L.HMI`).
+Base: upstream `joBr99/nspanel-lovelace-ui` v4.3.3:
+- US landscape: `HMI/US/landscape/nspanel_US_L.HMI`
+- US portrait: `HMI/US/portrait/nspanel_US_P.HMI`
 
 ## What the patch does
 
@@ -31,24 +32,24 @@ Needs [`nxwright`](https://github.com/nixiewright/nxwright) on `PATH`, or set
 firmware (`--download`) unless it is already cached.
 
 ```sh
-hmi/build-us-l.sh
+hmi/build.sh us-l   # US landscape
+hmi/build.sh us-p   # US portrait
 ```
 
 Inputs are fetched from the pinned upstream tag unless given locally:
 
 ```sh
-hmi/build-us-l.sh /path/to/nspanel_US_L.HMI
+hmi/build.sh us-l /path/to/nspanel_US_L.HMI
 ```
 
 Outputs go to the repo's ignored `.build/hmi/` directory:
 
-- `app-us-l/` - extracted and patched HMI source
-- `color-feedback-us-l.tft` - compiled TFT firmware
+- `app-us-l/`, `app-us-p/` - extracted and patched HMI source
+- `color-feedback-us-l.tft`, `color-feedback-us-p.tft` - compiled TFT firmware
 
 ## Validation boundary
 
 `nxwright check`, the simulator tests in `tests/`, and `nxwright compile`
 prove the HMI source builds and its page logic behaves in simulation. They do
-not prove what the panel renders. Installing the TFT needs a transfer path and
-owner approval; on `extra3-nspanel` TFT upload is disabled in the ESPHome
-configuration.
+not prove what the panel renders. Installing a TFT needs a transfer path and
+owner approval; TFT upload is disabled on `extra3-nspanel`.

@@ -1,8 +1,14 @@
+import os
 import unittest
 
 from nxwright.testing import SourceFolderRunner
 
-SCREEN = SourceFolderRunner("app-us-l")
+FOLDER = os.environ.get("NSPANEL_HMI_FOLDER", "app-us-l")
+SCREEN = SourceFolderRunner(FOLDER)
+WHEEL_X, WHEEL_Y, WHEEL_W, WHEEL_H = {
+    "app-us-l": (167, 69, 160, 160),
+    "app-us-p": (67, 89, 245, 245),
+}[FOLDER]
 
 
 def crc16(data: bytes) -> int:
@@ -29,13 +35,13 @@ BASE = {
     "pageIcons.tTmp2.txt": "uuid.lamp",
     "pageIcons.tTmp3.txt": "",
     "recmod": 1,
-    "pColorWheel.x": 167,
-    "pColorWheel.y": 69,
-    "pColorWheel.w": 160,
-    "pColorWheel.h": 160,
+    "pColorWheel.x": WHEEL_X,
+    "pColorWheel.y": WHEEL_Y,
+    "pColorWheel.w": WHEEL_W,
+    "pColorWheel.h": WHEEL_H,
     "tmCooldown.en": 0,
 }
-BASE.update({f"b[{i}].type": 0 for i in range(27)})
+BASE.update({f"b[{i}].type": 0 for i in range(40)})
 
 
 class PopupLightTest(unittest.TestCase):
@@ -57,7 +63,7 @@ class PopupLightTest(unittest.TestCase):
         self.assertEqual(values["dotc.val"], 63488)
         self.assertEqual(values["dotvalid.val"], 1)
         self.assertEqual(values["vis bWhite"], 1)
-        self.assertIn(("cirs", 327, 149, 6, 63488), values["painted"])
+        self.assertIn(("cirs", WHEEL_X + WHEEL_W, WHEEL_Y + WHEEL_H * 50 // 100, 6, 63488), values["painted"])
 
     def test_disable_hides_the_dot(self):
         values = self.feed(
@@ -66,7 +72,7 @@ class PopupLightTest(unittest.TestCase):
         )
         self.assertEqual(values["dotvalid.val"], 0)
         self.assertEqual(values["vis bWhite"], 0)
-        self.assertNotIn(("cirs", 247, 149, 6, 0), values.get("painted", []))
+        self.assertNotIn(("cirs", WHEEL_X + WHEEL_W // 2, WHEEL_Y + WHEEL_H // 2, 6, 0), values.get("painted", []))
 
     def test_missing_trailing_fields_are_safe(self):
         values = self.feed(
