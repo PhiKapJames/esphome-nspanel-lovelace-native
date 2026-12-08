@@ -352,11 +352,11 @@ static void test_short_reply_blanks_surplus_slots_on_wire() {
   const auto fields = split_fields(display.back());
   check(fields.size() == 31 && fields.front() == "weatherUpdate",
         "weatherUpdate wire keeps five six-field items");
-  check(item_value(fields, 1) == "12.3°C" && item_value(fields, 2) == "10.1°C",
+  check(item_value(fields, 1) == "12°C" && item_value(fields, 2) == "10°C",
         "short reply still renders its two filled slots");
   check(item_blank(fields, 3) && item_blank(fields, 4),
         "surplus slots serialize blank: no icon, no day, no 0.0 temperature");
-  check(item_value(fields, 0) == "21.5°C" && !fields[3].empty(),
+  check(item_value(fields, 0) == "22°C" && !fields[3].empty(),
         "current-condition item untouched by short-reply blanking");
 }
 
@@ -375,7 +375,7 @@ static void test_expired_day_blanks_on_wire() {
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
   check(item_blank(fields, 1), "expired slot serializes blank, not the old temperature");
-  check(item_value(fields, 2) == "10.1°C", "expiry leaves still-relevant days rendered");
+  check(item_value(fields, 2) == "10°C", "expiry leaves still-relevant days rendered");
 }
 
 // Blocker 3: an explicit HA error for the active forecast blanks the forecast
@@ -396,7 +396,7 @@ static void test_active_error_blanks_forecast_only() {
   check(item_blank(fields, 1) && item_blank(fields, 2) &&
         item_blank(fields, 3) && item_blank(fields, 4),
         "active error blanks all four forecast slots");
-  check(item_value(fields, 0) == "21.5°C" && !fields[3].empty() && !fields[4].empty(),
+  check(item_value(fields, 0) == "22°C" && !fields[3].empty() && !fields[4].empty(),
         "active error keeps the current-condition item's icon and value");
   check(!panel.weather_in_flight_ && panel.weather_pending_slot_ == 4,
         "active error releases the in-flight bookkeeping");
@@ -530,7 +530,7 @@ static void test_initial_slots_blank_on_wire() {
   check(item_blank(fields, 1) && item_blank(fields, 2) &&
         item_blank(fields, 3) && item_blank(fields, 4),
         "initial forecast slots serialize blank: no default icon, no 0.0 temperature");
-  check(item_value(fields, 0) == "21.5°C", "current-condition item keeps its value");
+  check(item_value(fields, 0) == "22°C", "current-condition item keeps its value");
 }
 
 #ifdef HOST_ARDUINOJSON
@@ -569,7 +569,7 @@ static void test_out_of_order_success_cannot_overwrite_newer_data() {
   apply_forecast(panel, forecast_json(today.c_str(), 12.3f, tomorrow.c_str(), 10.1f), 1);
   check(display.size() == 1, "newer success renders once");
   if (display.size() != 1) return;
-  check(item_value(split_fields(display.back()), 1) == "12.3°C",
+  check(item_value(split_fields(display.back()), 1) == "12°C",
         "newer success renders its temperatures");
   display.clear();
   apply_forecast(panel, forecast_json(today.c_str(), 99.9f, tomorrow.c_str(), 88.8f), 0);
@@ -581,9 +581,9 @@ static void test_out_of_order_success_cannot_overwrite_newer_data() {
   check(display.size() == 1, "current-condition update republishes the screensaver");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
-  check(item_value(fields, 1) == "12.3°C",
+  check(item_value(fields, 1) == "12°C",
         "stale success cannot overwrite the newer stored forecast");
-  check(item_value(fields, 0) == "20.0°C", "current conditions still update normally");
+  check(item_value(fields, 0) == "20°C", "current conditions still update normally");
   check(!panel.weather_slot_used_[0], "stale success retires only its own old slot");
 }
 
@@ -598,7 +598,7 @@ static void test_fourth_reply_recovers_without_restart() {
   const auto today = day_key(0);
   const auto tomorrow = day_key(1);
   apply_forecast(panel, forecast_json(today.c_str(), 42.3f, tomorrow.c_str(), 43.1f), 3);
-  check(display.size() == 1 && item_value(split_fields(display.back()), 1) == "42.3°C",
+  check(display.size() == 1 && item_value(split_fields(display.back()), 1) == "42°C",
         "timely fourth reply at backoff renders fresh forecast without reconnect");
   host_millis += 30000;
   panel.loop();
@@ -616,7 +616,7 @@ static void test_apply_empty_forecast_blanks_wire() {
   check(item_blank(fields, 1) && item_blank(fields, 2) &&
         item_blank(fields, 3) && item_blank(fields, 4),
         "empty forecast list serializes all four slots blank");
-  check(item_value(fields, 0) == "21.5°C", "empty forecast keeps current conditions");
+  check(item_value(fields, 0) == "22°C", "empty forecast keeps current conditions");
 }
 
 static void test_malformed_forecast_payload_blanks_wire() {
@@ -645,7 +645,7 @@ static void test_malformed_forecast_payload_blanks_wire() {
     check(item_blank(fields, 1) && item_blank(fields, 2) &&
           item_blank(fields, 3) && item_blank(fields, 4),
           "malformed forecast blanks forecast slots");
-    check(item_value(fields, 0) == "21.5°C", "malformed forecast keeps current conditions");
+    check(item_value(fields, 0) == "22°C", "malformed forecast keeps current conditions");
     display.clear();
   }
 }
@@ -667,10 +667,10 @@ static void test_mixed_valid_invalid_entries_render_valid_slots() {
   check(display.size() == 1, "mixed forecast publishes once");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
-  check(item_value(fields, 1) == "12.3°C", "valid entry before invalid entry renders");
-  check(item_value(fields, 2) == "10.1°C", "valid entry after invalid entry renders");
+  check(item_value(fields, 1) == "12°C", "valid entry before invalid entry renders");
+  check(item_value(fields, 2) == "10°C", "valid entry after invalid entry renders");
   check(item_blank(fields, 3) && item_blank(fields, 4), "invalid entries do not create slots");
-  check(item_value(fields, 0) == "21.5°C", "mixed forecast keeps current conditions");
+  check(item_value(fields, 0) == "22°C", "mixed forecast keeps current conditions");
 }
 
 static void test_shorter_forecast_replaces_full_forecast() {
@@ -702,11 +702,11 @@ static void test_shorter_forecast_replaces_full_forecast() {
   check(display.size() == 1, "shorter forecast publishes once");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
-  check(item_value(fields, 1) == "5.0°C" && item_value(fields, 2) == "6.0°C",
+  check(item_value(fields, 1) == "5°C" && item_value(fields, 2) == "6°C",
         "shorter forecast renders its entries");
   check(item_blank(fields, 3) && item_blank(fields, 4),
         "shorter forecast blanks surplus slots");
-  check(item_value(fields, 0) == "21.5°C", "shorter forecast keeps current conditions");
+  check(item_value(fields, 0) == "22°C", "shorter forecast keeps current conditions");
 }
 
 static void test_temperature_precision_and_null_are_handled() {
@@ -723,11 +723,11 @@ static void test_temperature_precision_and_null_are_handled() {
   check(display.size() == 1, "precision/null forecast publishes once");
   if (display.size() != 1) return;
   const auto fields = split_fields(display.back());
-  check(item_value(fields, 1) == "12.4°C",
-        "high-precision temperature is formatted with existing one-decimal display");
+  check(item_value(fields, 1) == "12°C",
+        "high-precision temperature is rounded to a whole degree");
   check(item_blank(fields, 2),
         "null temperature does not render a fabricated zero");
-  check(item_value(fields, 0) == "21.5°C", "precision/null forecast keeps current conditions");
+  check(item_value(fields, 0) == "22°C", "precision/null forecast keeps current conditions");
 }
 #endif  // HOST_ARDUINOJSON
 
