@@ -166,7 +166,17 @@
  
 --- a/pages/screensaver.nx
 +++ b/pages/screensaver.nx
-@@ -53,8 +53,8 @@
+@@ -13,6 +13,9 @@
+   if(tAMPM.txt=="")
+   {
+     vis tAMPM,0
++  }else
++  {
++    vis tAMPM,1
+   }
+   tDate.txt=pageIcons.vaDate.txt
+   dim=dimValue
+@@ -53,8 +56,8 @@
  on tc0.up:
    tm0.en=0
    if(tch0==0)
@@ -176,9 +186,29 @@
      xcR.val=xc1.val-xc2.val
      ycR.val=yc1.val-yc2.val
      // new method
+@@ -191,6 +194,9 @@
+                 if(tAMPM.txt=="")
+                 {
+                   vis tAMPM,0
++                }else
++                {
++                  vis tAMPM,1
+                 }
+                 spstr strCommand.txt,tTimeAdd.txt,"~",2
+                 ref tIcon1
 --- a/pages/screensaver2.nx
 +++ b/pages/screensaver2.nx
-@@ -53,8 +53,8 @@
+@@ -13,6 +13,9 @@
+   if(tAMPM.txt=="")
+   {
+     vis tAMPM,0
++  }else
++  {
++    vis tAMPM,1
+   }
+   tDate.txt=pageIcons.vaDate.txt
+   dim=dimValue
+@@ -53,8 +56,8 @@
  on tc0.up:
    tm0.en=0
    if(tch0==0)
@@ -188,3 +218,13 @@
      xcR.val=xc1.val-xc2.val
      ycR.val=yc1.val-yc2.val
      // new method
+@@ -190,6 +193,9 @@
+                 if(tAMPM.txt=="")
+                 {
+                   vis tAMPM,0
++                }else
++                {
++                  vis tAMPM,1
+                 }
+                 spstr strCommand.txt,tTimeAdd.txt,"~",2
+                 ref tIcon1

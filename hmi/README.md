@@ -12,6 +12,9 @@ Base: upstream `joBr99/nspanel-lovelace-ui` v4.3.3, US landscape
 - Draws a high-contrast marker on the wheel at the light's current color.
 - Adds a white `White` button that asks the ESP to set a plain white color.
 - Keeps the existing Color/Temperature toggle behaviour.
+- Shows the AM/PM field again when the time has an AM/PM part (the stock
+  HMI only ever hides it, so it stayed hidden for a whole screensaver visit
+  after a 24-hour time update). Covered by simulator tests.
 - Fixes two upstream `screensaver*.nx` lines where a comment sits between
   `if(tch0==0)` and `{`, which the current compiler rejects.
 

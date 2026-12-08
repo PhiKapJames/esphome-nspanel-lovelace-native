@@ -104,3 +104,34 @@ class PopupLightTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SS_BASE = {
+    "dimValue": 100,
+    "dimValueNormal": 100,
+    "defaultBcoColor": 0,
+    "defaultFontColor": 65535,
+    "pageIcons.vaTime.txt": "10:30?",
+    "pageIcons.vaDate.txt": "",
+    "recmod": 1,
+}
+
+
+class ScreensaverAmpmTest(unittest.TestCase):
+    def run_time(self, payload: str) -> dict:
+        return SCREEN.run(
+            "screensaver",
+            [("screensaver", "load"), ("tmSerial", "timer")],
+            {**SS_BASE, "serial buffer": frame(payload)},
+            blank_fields=True,
+        )
+
+    def test_ampm_field_is_shown_when_the_time_has_ampm(self):
+        values = self.run_time("time~10:30?PM")
+        self.assertEqual(values["tAMPM.txt"], "PM")
+        self.assertEqual(values["vis tAMPM"], 1)
+
+    def test_ampm_field_is_hidden_without_ampm(self):
+        values = self.run_time("time~22:30")
+        self.assertEqual(values["tAMPM.txt"], "")
+        self.assertEqual(values["vis tAMPM"], 0)
