@@ -2,6 +2,7 @@ from esphome import automation
 import esphome.config_validation as cv
 import esphome.codegen as cg
 import esphome.core as core
+from esphome.core.config import StartupCallback
 import logging
 import math
 import re
@@ -1511,12 +1512,8 @@ async def emit_display(nspanel, config):
             time_var, "add_on_time_sync_callback", [], sync_conf)
 
         # Also apply at boot (low priority) in case time is already valid.
-        startup_trigger = cg.esphome_ns.class_(
-            "StartupTrigger", cg.Component, automation.Trigger.template())
-        boot_id = cg.unique_global_id("nspanel_display_boot", startup_trigger)
-        boot_trigger = cg.new_Pvariable(boot_id, -100.0)
+        boot_id = cg.unique_global_id("nspanel_display_boot", StartupCallback)
         core.CORE.component_ids.add(str(boot_id))
-        await cg.register_component(boot_trigger, {CONF_ID: boot_id})
         boot_conf = {
             CONF_TRIGGER_ID: boot_id,
             automation.CONF_AUTOMATION_ID: cg.unique_global_id(
@@ -1527,7 +1524,8 @@ async def emit_display(nspanel, config):
                     "nspanel_display_boot_lambda", automation.LambdaAction),
             }],
         }
-        await automation.build_automation(boot_trigger, [], boot_conf)
+        await automation.build_component_automation(
+            boot_conf, StartupCallback, -100.0)
 
 
 async def to_code(config):
