@@ -921,14 +921,15 @@ def test_display_schedule_fixed_time_codegen(tmp_path: Path) -> None:
     assert "set_display_dim_defaults(100, 50, true)" in src
     assert "set_display_inactive_dim(0)" in src
     assert "set_display_inactive_dim(8)" in src
-    assert "add_hours" in src
-    assert "add_minutes" in src
-    assert "add_seconds" in src
+    assert "add_on_time_callback" in src
+    assert "start_on_time_checks()" in src
     # 23:00:00
-    assert "add_hours({23})" in src or "add_hours(std::vector<uint8_t>{23})" in src
+    assert "x.hour == 23" in src
+    assert "x.minute == 0" in src
+    assert "x.second == 0" in src
     # 07:30:00
-    assert "add_hours({7})" in src or "add_hours(std::vector<uint8_t>{7})" in src
-    assert "add_minutes({30})" in src or "add_minutes(std::vector<uint8_t>{30})" in src
+    assert "x.hour == 7" in src
+    assert "x.minute == 30" in src
     # boot/time sync eval so reboots don't leave default until next trigger
     assert "add_on_time_sync_callback" in src
     assert "now.is_valid()" in src
@@ -963,5 +964,6 @@ sun:
     assert "set_display_dim_defaults(100, 50, true)" in src
     assert "set_display_inactive_dim(8)" in src
     assert "set_display_inactive_dim(0)" in src
-    assert "set_sunrise(true)" in src
-    assert "set_sunrise(false)" in src
+    assert "add_sunrise_automation" in src
+    assert "add_sunset_automation" in src
+    assert "start_elevation_poll()" in src
