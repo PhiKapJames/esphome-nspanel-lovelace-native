@@ -38,13 +38,13 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        # 2026.11.0 is the supported floor (cv.require_esphome_version in
+        # 2026.12.0 is the supported floor (cv.require_esphome_version in
         # the component); stable is the current official release. When
         # stable resolves to the floor, those legs duplicate each other —
         # noted, not de-duplicated: the floor stays pinned.
         # codegen-no-tft is included so the USE_NSPANEL_TFT_UPLOAD-disabled
         # path is compiled at every blocking version, not just the floor.
-        version: [2026.11.0, stable]
+        version: [2026.12.0, stable]
         variant: [basic, advanced, codegen, codegen-no-tft, codegen-hardened]
     container:
       image: ghcr.io/esphome/esphome:${{ matrix.version }}
@@ -65,7 +65,7 @@ jobs:
         grep -q '^CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y$' "$build/sdkconfig.nspanel-codegen-hardened"
         ! grep -Eq '^CONFIG_ESP_TLS_(INSECURE|SKIP_SERVER_CERT_VERIFY)=y$' "$build/sdkconfig.nspanel-codegen-hardened"
     - name: Test weather with managed ArduinoJson
-      if: matrix.version == '2026.11.0' && matrix.variant == 'codegen'
+      if: matrix.version == '2026.12.0' && matrix.variant == 'codegen'
       run: |
         test -f ci/.esphome/build/ci-codegen/managed_components/bblanchon__arduinojson/src/ArduinoJson.h
         ARDUINOJSON_DIR="$PWD/ci/.esphome/build/ci-codegen/managed_components/bblanchon__arduinojson/src" tests/host/run.sh
@@ -78,7 +78,7 @@ jobs:
     name: Test (floor)
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/esphome/esphome:2026.11.0
+      image: ghcr.io/esphome/esphome:2026.12.0
     steps:
     - uses: actions/checkout@v6
     - name: Install pytest
@@ -100,7 +100,7 @@ jobs:
       run: test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$HELPERS_RESULT" = success
 
   # Advisory preview: manual-only, never runs on push/PR, and a pass does
-  # NOT make beta a supported version (the floor remains 2026.11.0).
+  # NOT make beta a supported version (the floor remains 2026.12.0).
   preview:
     name: Preview (beta, advisory)
     if: github.event_name == 'workflow_dispatch'
