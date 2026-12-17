@@ -25,7 +25,7 @@ Thanks to [NSPanel Lovelace UI](https://github.com/joBr99/nspanel-lovelace-ui), 
 
 ## Requirements
 
-- **ESPHome 2026.11.0 or newer.** The minimum may increase as the fork moves forward; older releases are not maintained.
+- **ESPHome 2026.12.0 or newer.** The minimum may increase as the fork moves forward; older releases are not maintained.
 - **ESP-IDF**, not Arduino. The NSPanel's PSRAM is on non-standard pins that ESP-IDF can configure.
 - **HMI TFT firmware version `52` or `53`** on the screen. See [TFT firmware and upload](docs/tft-upload.md).
 - **Home Assistant** for entity states, weather forecasts, and service calls.
@@ -105,7 +105,7 @@ Working cards: `cardGrid`, `cardGrid2`, `cardEntities`, `cardQR`, `cardAlarm`, `
 
 PRs to expand functionality or fix bugs are welcome. The Python build script has been hardened and split into named codegen helpers with separated resource handling, but it remains a large single module; deeper code-generation flexibility still requires PRs to ESPHome itself.
 
-The [Build workflow](.github/workflows/build.yaml) compiles four configurations (`basic`, `advanced`, `codegen`, `codegen-no-tft`) on ESPHome 2026.11.0 and `stable`, plus host C++ tests and a floor-pinned pytest suite. A manual beta job is advisory only. See [Development and CI](docs/development.md) for the matrix, gates, and validation boundary.
+The [Build workflow](.github/workflows/build.yaml) compiles four configurations (`basic`, `advanced`, `codegen`, `codegen-no-tft`) on ESPHome 2026.12.0 and `stable`, plus host C++ tests and a floor-pinned pytest suite. A manual beta job is advisory only. See [Development and CI](docs/development.md) for the matrix, gates, and validation boundary.
 
 ## Known issues
 

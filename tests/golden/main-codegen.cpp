@@ -22,15 +22,12 @@ alignas(preferences::IntervalSyncer) static unsigned char preferences__preferenc
 static preferences::IntervalSyncer *const preferences_intervalsyncer_id = reinterpret_cast<preferences::IntervalSyncer *>(preferences__preferences_intervalsyncer_id__pstorage);
 alignas(api::APIServer) static unsigned char api__api_apiserver_id__pstorage[sizeof(api::APIServer)];
 static api::APIServer *const api_apiserver_id = reinterpret_cast<api::APIServer *>(api__api_apiserver_id__pstorage);
-alignas(api::UserServiceTrigger<api::enums::SUPPORTS_RESPONSE_NONE, StringRef>) static unsigned char api__api_userservicetrigger_id__pstorage[sizeof(api::UserServiceTrigger<api::enums::SUPPORTS_RESPONSE_NONE, StringRef>)];
-static api::UserServiceTrigger<api::enums::SUPPORTS_RESPONSE_NONE, StringRef> *const api_userservicetrigger_id = reinterpret_cast<api::UserServiceTrigger<api::enums::SUPPORTS_RESPONSE_NONE, StringRef> *>(api__api_userservicetrigger_id__pstorage);
+static void esphome__automation_id__fn(const std::remove_cvref_t<StringRef> & url);
+alignas(api::UserServiceCallback<esphome__automation_id__fn, api::enums::SUPPORTS_RESPONSE_NONE, StringRef>) static unsigned char api__api_userservicecallback_id__pstorage[sizeof(api::UserServiceCallback<esphome__automation_id__fn, api::enums::SUPPORTS_RESPONSE_NONE, StringRef>)];
+static api::UserServiceCallback<esphome__automation_id__fn, api::enums::SUPPORTS_RESPONSE_NONE, StringRef> *const api_userservicecallback_id = reinterpret_cast<api::UserServiceCallback<esphome__automation_id__fn, api::enums::SUPPORTS_RESPONSE_NONE, StringRef> *>(api__api_userservicecallback_id__pstorage);
 using namespace json;
 alignas(nspanel_lovelace::NSPanelLovelace) static unsigned char nspanel_lovelace__nspanel__pstorage[sizeof(nspanel_lovelace::NSPanelLovelace)];
 static nspanel_lovelace::NSPanelLovelace *const nspanel = reinterpret_cast<nspanel_lovelace::NSPanelLovelace *>(nspanel_lovelace__nspanel__pstorage);
-alignas(Automation<StringRef>) static unsigned char esphome__automation_id__pstorage[sizeof(Automation<StringRef>)];
-static Automation<StringRef> *const automation_id = reinterpret_cast<Automation<StringRef> *>(esphome__automation_id__pstorage);
-alignas(StatelessLambdaAction<StringRef>) static unsigned char esphome__lambdaaction_id__pstorage[sizeof(StatelessLambdaAction<StringRef>)];
-static StatelessLambdaAction<StringRef> *const lambdaaction_id = reinterpret_cast<StatelessLambdaAction<StringRef> *>(esphome__lambdaaction_id__pstorage);
 using namespace api;
 using namespace uart;
 alignas(uart::IDFUARTComponent) static unsigned char uart__uart_idfuartcomponent_id__pstorage[sizeof(uart::IDFUARTComponent)];
@@ -195,16 +192,6 @@ constexpr std::array<const esphome::nspanel_lovelace::icon_char_t*, CUSTOM_ICONS
 #include <tuple>
 static auto esphome_controllers() { return std::tuple{api_apiserver_id}; }
 #include "esphome/core/controller_dispatch.h"
-static constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT = \
-  (1 * HasLoopOverride<logger::Logger>::value) + \
-  (1 * HasLoopOverride<wifi::WiFiComponent>::value) + \
-  (1 * HasLoopOverride<mdns::MDNSComponent>::value) + \
-  (1 * HasLoopOverride<network::NetworkComponent>::value) + \
-  (1 * HasLoopOverride<preferences::IntervalSyncer>::value) + \
-  (1 * HasLoopOverride<api::APIServer>::value) + \
-  (1 * HasLoopOverride<nspanel_lovelace::NSPanelLovelace>::value) + \
-  (1 * HasLoopOverride<uart::IDFUARTComponent>::value) + \
-  (1 * HasLoopOverride<homeassistant::HomeassistantTime>::value);
 namespace esphome {
 static const char COMP_SRC_TABLE_STR_0[] PROGMEM = "logger";
 static const char COMP_SRC_TABLE_STR_1[] PROGMEM = "wifi";
@@ -222,6 +209,26 @@ const LogString *component_source_lookup(uint8_t index) {
     progmem_read_ptr(&COMP_SRC_TABLE[index - 1]));
 }
 }  // namespace esphome
+static constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT = \
+  (1 * HasLoopOverride<logger::Logger>::value) + \
+  (1 * HasLoopOverride<wifi::WiFiComponent>::value) + \
+  (1 * HasLoopOverride<mdns::MDNSComponent>::value) + \
+  (1 * HasLoopOverride<network::NetworkComponent>::value) + \
+  (1 * HasLoopOverride<preferences::IntervalSyncer>::value) + \
+  (1 * HasLoopOverride<api::APIServer>::value) + \
+  (1 * HasLoopOverride<nspanel_lovelace::NSPanelLovelace>::value) + \
+  (1 * HasLoopOverride<uart::IDFUARTComponent>::value) + \
+  (1 * HasLoopOverride<homeassistant::HomeassistantTime>::value);
+namespace esphome {
+static Component *looping_components_storage[std::max<size_t>(ESPHOME_LOOPING_COMPONENT_COUNT, 1)];
+}  // namespace esphome
+static void esphome__automation_id__fn(const std::remove_cvref_t<StringRef> & url) {
+  {
+  [](StringRef url) -> void {
+    nspanel->upload_tft(url);
+  }(url);
+  }
+}
 static constexpr api::HomeAssistantField<> ha_action_fields[] PROGMEM = {
   {nullptr, "weather.get_forecasts", nullptr},
   {"entity_id", "weather.demo_codegen", nullptr},
@@ -262,18 +269,19 @@ void setup() {
   //   devices: []
   //   environment_variables: {}
   //   friendly_name: ''
+  //   friendly_name_separator: ' '
   //   includes: []
   //   includes_c: []
   //   libraries: []
   //   merge_warnings: true
-  //   min_version: 2026.11.0
+  //   min_version: 2026.12.0
   //   name: nspanel-codegen
   //   name_add_mac_suffix: false
   //   platformio_options: {}
   //   suspend_loop: false
   new (&App) Application;
   App.pre_setup("nspanel-codegen", 15, "", 0);
-  App.looping_components_.init(ESPHOME_LOOPING_COMPONENT_COUNT);
+  App.looping_components_.init(std::span<Component *>(looping_components_storage, ESPHOME_LOOPING_COMPONENT_COUNT));
   // time:
   // text_sensor:
   App.register_component_(logger_logger_id, 1);
@@ -282,6 +290,7 @@ void setup() {
   //   enable_btm: false
   //   enable_on_boot: true
   //   enable_rrm: false
+  //   enable_sae_pk: false
   //   fast_connect:
   //     enabled: false
   //     storage: flash
@@ -300,11 +309,10 @@ void setup() {
   //   reboot_timeout: 15min
   //   use_address: nspanel-codegen.local
   new(wifi_wificomponent_id) wifi::WiFiComponent();
-  wifi_wificomponent_id->init_sta(1);
   {
   wifi::WiFiAP wifi_wifiap_id = wifi::WiFiAP();
-  wifi_wifiap_id.set_ssid("CODEGEN_SSID");
-  wifi_wifiap_id.set_password("CODEGEN_PASSWORD");
+  wifi_wifiap_id.set_ssid(ESPHOME_F("CODEGEN_SSID"));
+  wifi_wifiap_id.set_password(ESPHOME_F("CODEGEN_PASSWORD"));
   wifi_wificomponent_id->add_sta(wifi_wifiap_id);
   }
   wifi_wificomponent_id->set_power_save_mode(wifi::WIFI_POWER_SAVE_LIGHT);
@@ -332,7 +340,7 @@ void setup() {
   //         - lambda: !lambda |-
   //             id(nspanel).upload_tft(url);
   //           type_id: lambdaaction_id
-  //       trigger_id: api_userservicetrigger_id
+  //       trigger_id: api_userservicecallback_id
   //       variables:
   //         url:
   //           type: string
@@ -341,6 +349,7 @@ void setup() {
   //   homeassistant_services: false
   //   homeassistant_states: false
   //   id: api_apiserver_id
+  //   keepalive: 60s
   //   listen_backlog: 4
   //   max_connections: 5
   //   max_send_queue: 8
@@ -349,7 +358,7 @@ void setup() {
   new(api_apiserver_id) api::APIServer();
   App.register_component_(api_apiserver_id, 6);
   static constexpr const char * api_action0_strings[] PROGMEM = {"upload_tft", "url"};
-  new(api_userservicetrigger_id) api::UserServiceTrigger<api::enums::SUPPORTS_RESPONSE_NONE, StringRef>(api_action0_strings, 1889900489);
+  new(api_userservicecallback_id) api::UserServiceCallback<esphome__automation_id__fn, api::enums::SUPPORTS_RESPONSE_NONE, StringRef>(api_action0_strings, 1889900489);
   // json:
   //   {}
   // esp32:
@@ -382,6 +391,7 @@ void setup() {
   //       enable_lwip_check_thread_safety: true
   //       enable_lwip_mdns_queries: true
   //       enable_lwip_tcpip_core_locking: true
+  //       enable_mbedtls_tls13: false
   //       enable_ota_downgrade_protection: false
   //       enable_ota_rollback: false
   //       execute_from_psram: false
@@ -398,7 +408,7 @@ void setup() {
   //     log_level: ERROR
   //     sdkconfig_options: {}
   //     type: esp-idf
-  //     version: 5.5.6
+  //     version: 6.1.1
   //   variant: ESP32
   //   watchdog_timeout: 5s
   // external_components:
@@ -469,12 +479,7 @@ void setup() {
   //   uart_id: uart_idfuartcomponent_id
   new(nspanel) nspanel_lovelace::NSPanelLovelace();
   App.register_component_(nspanel, 7);
-  new(automation_id) Automation<StringRef>(api_userservicetrigger_id);
-  new(lambdaaction_id) StatelessLambdaAction<StringRef>([](StringRef url) -> void {
-      nspanel->upload_tft(url);
-  });
-  automation_id->add_action(lambdaaction_id);
-  api_apiserver_id->initialize_user_services({api_userservicetrigger_id});
+  api_apiserver_id->initialize_user_services({api_userservicecallback_id});
   // uart:
   //   baud_rate: 115200
   //   data_bits: 8
@@ -583,14 +588,12 @@ void setup() {
   nspanel_screensaver->set_icon_right(nspanel_screensaver_iconright);
   nspanel->set_weather_entity_id("weather.demo_codegen");
   nspanel->set_weather_forecast_stall_restart(1800000);
-  new(nspanel_weather_action_3_0) api::HomeAssistantServiceCallAction<>(api_apiserver_id, false, ha_action_fields, 2, 0, 0);
-  nspanel_weather_action_3_0->set_wants_status();
+  new(nspanel_weather_action_3_0) api::HomeAssistantServiceCallAction<>(api_apiserver_id, ha_action_fields, 2, 0, 0);
   new(nspanel_weather_error_lambda_3_0) StatelessLambdaAction<std::string>([](std::string error) -> void {
       nspanel->handle_weather_forecast_error(error, 0u);
   });
   new(nspanel_weather_error_3_0) Automation<std::string>(nspanel_weather_action_3_0->get_error_trigger());
   nspanel_weather_error_3_0->add_action(nspanel_weather_error_lambda_3_0);
-  nspanel_weather_action_3_0->set_wants_status();
   nspanel_weather_action_3_0->set_wants_response();
   new(nspanel_weather_success_lambda_3_0) StatelessLambdaAction<ArduinoJson::JsonObjectConst>([](ArduinoJson::JsonObjectConst response) -> void {
       nspanel->apply_weather_forecast(response, 0u);
@@ -598,14 +601,12 @@ void setup() {
   new(nspanel_weather_success_3_0) Automation<ArduinoJson::JsonObjectConst>(nspanel_weather_action_3_0->get_success_trigger_with_response());
   nspanel_weather_success_3_0->add_action(nspanel_weather_success_lambda_3_0);
   nspanel->set_weather_forecast_action(0, nspanel_weather_action_3_0);
-  new(nspanel_weather_action_3_1) api::HomeAssistantServiceCallAction<>(api_apiserver_id, false, ha_action_fields, 2, 0, 0);
-  nspanel_weather_action_3_1->set_wants_status();
+  new(nspanel_weather_action_3_1) api::HomeAssistantServiceCallAction<>(api_apiserver_id, ha_action_fields, 2, 0, 0);
   new(nspanel_weather_error_lambda_3_1) StatelessLambdaAction<std::string>([](std::string error) -> void {
       nspanel->handle_weather_forecast_error(error, 1u);
   });
   new(nspanel_weather_error_3_1) Automation<std::string>(nspanel_weather_action_3_1->get_error_trigger());
   nspanel_weather_error_3_1->add_action(nspanel_weather_error_lambda_3_1);
-  nspanel_weather_action_3_1->set_wants_status();
   nspanel_weather_action_3_1->set_wants_response();
   new(nspanel_weather_success_lambda_3_1) StatelessLambdaAction<ArduinoJson::JsonObjectConst>([](ArduinoJson::JsonObjectConst response) -> void {
       nspanel->apply_weather_forecast(response, 1u);
@@ -613,14 +614,12 @@ void setup() {
   new(nspanel_weather_success_3_1) Automation<ArduinoJson::JsonObjectConst>(nspanel_weather_action_3_1->get_success_trigger_with_response());
   nspanel_weather_success_3_1->add_action(nspanel_weather_success_lambda_3_1);
   nspanel->set_weather_forecast_action(1, nspanel_weather_action_3_1);
-  new(nspanel_weather_action_3_2) api::HomeAssistantServiceCallAction<>(api_apiserver_id, false, ha_action_fields, 2, 0, 0);
-  nspanel_weather_action_3_2->set_wants_status();
+  new(nspanel_weather_action_3_2) api::HomeAssistantServiceCallAction<>(api_apiserver_id, ha_action_fields, 2, 0, 0);
   new(nspanel_weather_error_lambda_3_2) StatelessLambdaAction<std::string>([](std::string error) -> void {
       nspanel->handle_weather_forecast_error(error, 2u);
   });
   new(nspanel_weather_error_3_2) Automation<std::string>(nspanel_weather_action_3_2->get_error_trigger());
   nspanel_weather_error_3_2->add_action(nspanel_weather_error_lambda_3_2);
-  nspanel_weather_action_3_2->set_wants_status();
   nspanel_weather_action_3_2->set_wants_response();
   new(nspanel_weather_success_lambda_3_2) StatelessLambdaAction<ArduinoJson::JsonObjectConst>([](ArduinoJson::JsonObjectConst response) -> void {
       nspanel->apply_weather_forecast(response, 2u);
@@ -628,14 +627,12 @@ void setup() {
   new(nspanel_weather_success_3_2) Automation<ArduinoJson::JsonObjectConst>(nspanel_weather_action_3_2->get_success_trigger_with_response());
   nspanel_weather_success_3_2->add_action(nspanel_weather_success_lambda_3_2);
   nspanel->set_weather_forecast_action(2, nspanel_weather_action_3_2);
-  new(nspanel_weather_action_3_3) api::HomeAssistantServiceCallAction<>(api_apiserver_id, false, ha_action_fields, 2, 0, 0);
-  nspanel_weather_action_3_3->set_wants_status();
+  new(nspanel_weather_action_3_3) api::HomeAssistantServiceCallAction<>(api_apiserver_id, ha_action_fields, 2, 0, 0);
   new(nspanel_weather_error_lambda_3_3) StatelessLambdaAction<std::string>([](std::string error) -> void {
       nspanel->handle_weather_forecast_error(error, 3u);
   });
   new(nspanel_weather_error_3_3) Automation<std::string>(nspanel_weather_action_3_3->get_error_trigger());
   nspanel_weather_error_3_3->add_action(nspanel_weather_error_lambda_3_3);
-  nspanel_weather_action_3_3->set_wants_status();
   nspanel_weather_action_3_3->set_wants_response();
   new(nspanel_weather_success_lambda_3_3) StatelessLambdaAction<ArduinoJson::JsonObjectConst>([](ArduinoJson::JsonObjectConst response) -> void {
       nspanel->apply_weather_forecast(response, 3u);

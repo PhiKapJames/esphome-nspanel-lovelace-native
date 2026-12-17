@@ -2,6 +2,7 @@ from esphome import automation
 import esphome.config_validation as cv
 import esphome.codegen as cg
 import esphome.core as core
+from esphome.core.config import StartupCallback
 import logging
 import math
 import re
@@ -772,7 +773,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(uart.UART_DEVICE_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
-    cv.require_esphome_version(2026,11,0),
+    cv.require_esphome_version(2026,12,0),
     validate_config
 )
 
@@ -1031,7 +1032,7 @@ def configure_platform():
         cg.add_define("ARDUINOJSON_SLOT_ID_SIZE", 2)
         cg.add_define("ARDUINOJSON_ENABLE_STD_STRING", 1)
 
-    ## Explicitly enable services and states (floor version 2026.11.0, see require_esphome_version)
+    ## Explicitly enable services and states (floor version 2026.12.0, see require_esphome_version)
     cg.add_define("USE_API_HOMEASSISTANT_STATES")
     cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
 
@@ -1425,20 +1426,14 @@ async def emit_display(nspanel, config):
         cg.add_define("USE_TIME_TRIGGERS")
 
     component_id = str(config[CONF_ID])
+    sunrise_added = sunset_added = 0
+    fixed_added = 0
     for i, item in enumerate(schedule):
         inactive = item[CONF_INACTIVE_BRIGHTNESS]
         at = item[CONF_AT]
         if isinstance(at, str):
-            trigger_id = cg.unique_global_id(
-                f"nspanel_display_sun_{i}", sun.SunTrigger)
-            trigger = cg.new_Pvariable(trigger_id)
-            core.CORE.component_ids.add(str(trigger_id))
-            await cg.register_component(trigger, {CONF_ID: trigger_id})
-            await cg.register_parented(trigger, sun_var)
-            cg.add(trigger.set_sunrise(at == "sunrise"))
-            cg.add(trigger.set_elevation(sun.DEFAULT_ELEVATION))
+            # ESPHome 2026.12+: SunTrigger removed (esphome#21803); register on Sun.
             conf = {
-                CONF_TRIGGER_ID: trigger_id,
                 automation.CONF_AUTOMATION_ID: cg.unique_global_id(
                     f"nspanel_display_sun_auto_{i}", automation.Automation),
                 "then": [{
@@ -1448,21 +1443,16 @@ async def emit_display(nspanel, config):
                         f"nspanel_display_sun_lambda_{i}", automation.LambdaAction),
                 }],
             }
-            await automation.build_automation(trigger, [], conf)
+            obj = await automation.new_automation([], conf)
+            if at == "sunrise":
+                cg.add(sun_var.add_sunrise_automation(obj, sun.DEFAULT_ELEVATION))
+                sunrise_added += 1
+            else:
+                cg.add(sun_var.add_sunset_automation(obj, sun.DEFAULT_ELEVATION))
+                sunset_added += 1
         else:
-            trigger_id = cg.unique_global_id(
-                f"nspanel_display_time_{i}", time.CronTrigger)
-            trigger = cg.new_Pvariable(trigger_id, time_var)
-            core.CORE.component_ids.add(str(trigger_id))
-            await cg.register_component(trigger, {CONF_ID: trigger_id})
-            cg.add(trigger.add_seconds([at.get("second", 0)]))
-            cg.add(trigger.add_minutes([at["minute"]]))
-            cg.add(trigger.add_hours([at["hour"]]))
-            cg.add(trigger.add_days_of_month(list(range(1, 32))))
-            cg.add(trigger.add_months(list(range(1, 13))))
-            cg.add(trigger.add_days_of_week(list(range(1, 8))))
+            # ESPHome 2026.12+: CronTrigger removed; use on_time callback API.
             conf = {
-                CONF_TRIGGER_ID: trigger_id,
                 automation.CONF_AUTOMATION_ID: cg.unique_global_id(
                     f"nspanel_display_time_auto_{i}", automation.Automation),
                 "then": [{
@@ -1471,8 +1461,35 @@ async def emit_display(nspanel, config):
                     "type_id": cg.unique_global_id(
                         f"nspanel_display_time_lambda_{i}", automation.LambdaAction),
                 }],
+                "seconds": [at.get("second", 0)],
+                "minutes": [at["minute"]],
+                "hours": [at["hour"]],
+                "days_of_month": list(range(1, 32)),
+                "months": list(range(1, 13)),
+                "days_of_week": list(range(1, 8)),
             }
-            await automation.build_automation(trigger, [], conf)
+            if hasattr(time, "_request_on_time_slot"):
+                time._request_on_time_slot(str(time_var))
+            when = time.on_time_check(conf) if hasattr(time, "on_time_check") else None
+            await automation.build_callback_automation(
+                time_var, "add_on_time_callback", [], conf,
+                params=[(cg.ESPTime, "x")], forward=[], when=when)
+            fixed_added += 1
+    if fixed_added:
+        cg.add(time_var.start_on_time_checks())
+
+    # sun.to_code() skips poll setup when the sun block has no on_sunrise/on_sunset.
+    if sunrise_added or sunset_added:
+        cg.add_define("USE_SUN_ELEVATION_POLL")
+        defines = core.CORE.defines
+        sr = next((d.value for d in defines if getattr(d, "name", None) == "SUN_SUNRISE_AUTOMATION_COUNT"), None)
+        ss = next((d.value for d in defines if getattr(d, "name", None) == "SUN_SUNSET_AUTOMATION_COUNT"), None)
+        if sunrise_added:
+            cg.add_define("SUN_SUNRISE_AUTOMATION_COUNT", sunrise_added + (int(sr) if sr else 0))
+        if sunset_added:
+            cg.add_define("SUN_SUNSET_AUTOMATION_COUNT", sunset_added + (int(ss) if ss else 0))
+        if not sr and not ss:
+            cg.add(sun_var.start_elevation_poll())
 
     # Apply the correct schedule entry on boot/time sync so reboots don't leave
     # the panel at the default until the next trigger fires.
@@ -1495,12 +1512,8 @@ async def emit_display(nspanel, config):
             time_var, "add_on_time_sync_callback", [], sync_conf)
 
         # Also apply at boot (low priority) in case time is already valid.
-        startup_trigger = cg.esphome_ns.class_(
-            "StartupTrigger", cg.Component, automation.Trigger.template())
-        boot_id = cg.unique_global_id("nspanel_display_boot", startup_trigger)
-        boot_trigger = cg.new_Pvariable(boot_id, -100.0)
+        boot_id = cg.unique_global_id("nspanel_display_boot", StartupCallback)
         core.CORE.component_ids.add(str(boot_id))
-        await cg.register_component(boot_trigger, {CONF_ID: boot_id})
         boot_conf = {
             CONF_TRIGGER_ID: boot_id,
             automation.CONF_AUTOMATION_ID: cg.unique_global_id(
@@ -1511,7 +1524,8 @@ async def emit_display(nspanel, config):
                     "nspanel_display_boot_lambda", automation.LambdaAction),
             }],
         }
-        await automation.build_automation(boot_trigger, [], boot_conf)
+        await automation.build_component_automation(
+            boot_conf, StartupCallback, -100.0)
 
 
 async def to_code(config):
