@@ -1480,8 +1480,9 @@ async def emit_display(nspanel, config):
     # sun.to_code() skips poll setup when the sun block has no on_sunrise/on_sunset.
     if sunrise_added or sunset_added:
         cg.add_define("USE_SUN_ELEVATION_POLL")
-        sr = core.CORE.defines.get("SUN_SUNRISE_AUTOMATION_COUNT")
-        ss = core.CORE.defines.get("SUN_SUNSET_AUTOMATION_COUNT")
+        defines = core.CORE.defines
+        sr = next((d.value for d in defines if getattr(d, "name", None) == "SUN_SUNRISE_AUTOMATION_COUNT"), None)
+        ss = next((d.value for d in defines if getattr(d, "name", None) == "SUN_SUNSET_AUTOMATION_COUNT"), None)
         if sunrise_added:
             cg.add_define("SUN_SUNRISE_AUTOMATION_COUNT", sunrise_added + (int(sr) if sr else 0))
         if sunset_added:
